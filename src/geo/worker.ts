@@ -1,0 +1,4 @@
+import {GeoEngine} from './engine';import {emptyFrame,type Network} from './network';
+let engine:GeoEngine|null=null,speed=1,demand=1,last=performance.now(),acc=0;
+onmessage=(e:MessageEvent<{type:string;network?:Network;value?:number}>)=>{const m=e.data;if(m.type==='network'&&m.network){engine=new GeoEngine(m.network);engine.demand=demand;acc=0;last=performance.now();postMessage(engine.frame());}else if(m.type==='speed'){speed=Math.max(0,Math.min(10,m.value??1));acc=0;}else if(m.type==='demand'){demand=Math.max(.25,Math.min(3,m.value??1));if(engine)engine.demand=demand;}else if(m.type==='clear'){engine=null;postMessage(emptyFrame);}};
+setInterval(()=>{const now=performance.now();acc+=Math.min(.2,(now-last)/1000)*speed;last=now;if(engine){while(acc>=.1){engine.step(.1);acc-=.1;}postMessage(engine.frame());}else acc=0;},100);

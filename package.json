@@ -1,6 +1,6 @@
 {
   "name": "flowgrid",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "type": "module",
   "scripts": {
@@ -10,12 +10,14 @@
   },
   "dependencies": {
     "pixi.js": "^8.9.0",
+    "maplibre-gl": "^5.6.0",
     "react": "^19.0.0",
     "react-dom": "^19.0.0"
   },
   "devDependencies": {
     "@types/react": "^19.0.0",
     "@types/react-dom": "^19.0.0",
+    "@types/geojson": "^7946.0.16",
     "typescript": "~5.8.3",
     "vite": "^6.3.5"
   }
