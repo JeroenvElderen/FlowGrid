@@ -58,7 +58,7 @@ export class GeoEngine{
  }
  frame():Frame{return {time:this.time,completed:this.completed,failed:this.failed,cars:this.agents.map((a):Car=>{
  const e=a.route[a.index],p=this.network.nodes[e.from],q=this.network.nodes[e.to],t=Math.min(1,a.s/e.length);
- const meters=(this.network.side==='left'?1:-1)*(a.lane+.5)*3.2;
+ const meters=(this.network.side==='left'?1:-1)*(a.lane+.5+(e.oppositeLanes-e.lanes)/2)*3.2;
  const position=offsetPoint(p,q,t,meters);
  const bearing=Math.atan2((q[0]-p[0])*Math.cos((p[1]+q[1])/2*Math.PI/180),q[1]-p[1])*180/Math.PI;
  return {id:a.id,edge:e.id,position,speed:a.speed,bearing,kind:a.kind,color:a.color,lane:a.lane};

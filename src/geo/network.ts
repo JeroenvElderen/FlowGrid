@@ -2,7 +2,7 @@ export type Coord=[number,number];
 export type Road={id:string;from:string;to:string;kind:string;name:string;oneway:boolean;lanes:number;speed:number;closed:boolean;custom?:boolean;forwardLanes?:number;backwardLanes?:number};
 export type Land={kind:'building'|'water'|'green';ring:Coord[]};
 export type Network={version:1;center:Coord;nodes:Record<string,Coord>;roads:Road[];side:'left'|'right';land?:Land[]};
-export type Edge={id:string;road:string;from:string;to:string;length:number;speed:number;lanes:number;reverse:boolean};
+export type Edge={id:string;road:string;from:string;to:string;length:number;speed:number;lanes:number;reverse:boolean;oppositeLanes:number};
 export type Car={id:number;edge:string;position:Coord;speed:number;bearing:number;kind:'car'|'truck';color:number;lane:number};
 export type Frame={time:number;completed:number;cars:Car[];failed:number};
 export const BRAY:Coord=[-6.106,53.201];
@@ -17,8 +17,8 @@ export function laneCounts(r:Road):[number,number]{
 export function edges(n:Network):Edge[]{return n.roads.flatMap(r=>{
  if(r.closed||!n.nodes[r.from]||!n.nodes[r.to])return [];
  const length=distance(n.nodes[r.from],n.nodes[r.to]);if(length<.3)return [];
- const [f,b]=laneCounts(r);const e:Edge={id:r.id+':f',road:r.id,from:r.from,to:r.to,length,speed:r.speed/3.6,lanes:f,reverse:false};
- return r.oneway?[e]:[e,{...e,id:r.id+':r',from:r.to,to:r.from,lanes:b,reverse:true}];
+ const [f,b]=laneCounts(r);const e:Edge={id:r.id+':f',road:r.id,from:r.from,to:r.to,length,speed:r.speed/3.6,lanes:f,reverse:false,oppositeLanes:b};
+ return r.oneway?[e]:[e,{...e,id:r.id+':r',from:r.to,to:r.from,lanes:b,reverse:true,oppositeLanes:f}];
 });}
 type Osm={type:string;id:number;nodes?:number[];geometry?:{lon:number;lat:number}[];tags?:Record<string,string>};
 const roadKinds='motorway|motorway_link|trunk|trunk_link|primary|primary_link|secondary|secondary_link|tertiary|tertiary_link|unclassified|residential|living_street|service';
@@ -26,7 +26,7 @@ const defaultSpeed:Record<string,number>={motorway:120,motorway_link:60,trunk:80
 export function parseOsm(elements:Osm[],center:Coord,side:Network['side']):Network{
  const nodes:Record<string,Coord>={},roads:Road[]=[],land:Land[]=[];
  for(const w of elements){const t=w.tags??{};
- if(w.type==='way'&&w.geometry&&w.geometry.length>=4&&w.nodes?.[0]===w.nodes?.at(-1)&&land.length<15000){
+ if(w.type==='way'&&w.geometry&&w.geometry.length>=4&&w.nodes&&w.nodes[0]===w.nodes.at(-1)&&land.length<15000){
  const kind=t.building&&t.building!=='no'?'building':t.natural==='water'||t.waterway==='riverbank'?'water':['wood','scrub','grassland'].includes(t.natural??'')||['forest','grass','meadow','recreation_ground','village_green'].includes(t.landuse??'')||t.leisure==='park'?'green':null;
  if(kind){const ring:Coord[]=w.geometry.map(g=>[g.lon,g.lat]);if(ring.every(p=>p.every(Number.isFinite)))land.push({kind,ring});}
  }
@@ -42,7 +42,7 @@ export function parseOsm(elements:Osm[],center:Coord,side:Network['side']):Netwo
  return {version:1,center,nodes,roads,side,land};
 }
 export async function importArea(center:Coord,side:Network['side'],signal:AbortSignal,large=false){
- const dy=large?.016:.008,dx=dy/Math.max(.25,Math.cos(center[1]*Math.PI/180));
+ const dy=large ? .016 : .008,dx=dy/Math.max(.25,Math.cos(center[1]*Math.PI/180));
  const [x,y]=center;const bbox=[Math.max(-85,y-dy),Math.max(-180,x-dx),Math.min(85,y+dy),Math.min(180,x+dx)].join(',');
  const query='[out:json][timeout:35];(way["highway"~"^('+roadKinds+')$"]('+bbox+');way["building"]('+bbox+');way["natural"~"^(water|wood|scrub|grassland)$"]('+bbox+');way["landuse"~"^(forest|grass|meadow|recreation_ground|village_green)$"]('+bbox+');way["leisure"="park"]('+bbox+');way["waterway"="riverbank"]('+bbox+'););out geom;';
  const r=await fetch('https://overpass-api.de/api/interpreter',{method:'POST',body:new URLSearchParams({data:query}),signal});
