@@ -1,7 +1,9 @@
 export type Coord=[number,number];
 export type Road={id:string;from:string;to:string;kind:string;name:string;oneway:boolean;lanes:number;speed:number;closed:boolean;custom?:boolean;forwardLanes?:number;backwardLanes?:number};
 export type Land={kind:'building'|'water'|'green';ring:Coord[]};
-export type Network={version:1;center:Coord;nodes:Record<string,Coord>;roads:Road[];side:'left'|'right';land?:Land[]};
+export type Rule='auto'|'yield'|'priority'|'stop'|'signal'|'roundabout';
+export type JunctionConfig={rules:Record<string,Rule>;green:number;groups?:Record<string,number>};
+export type Network={version:1;center:Coord;nodes:Record<string,Coord>;roads:Road[];side:'left'|'right';land?:Land[];junctions?:Record<string,JunctionConfig>;nodeControls?:Record<string,Rule>};
 export type Edge={id:string;road:string;from:string;to:string;length:number;speed:number;lanes:number;reverse:boolean;oppositeLanes:number};
 export type Car={id:number;edge:string;position:Coord;speed:number;bearing:number;kind:'car'|'truck';color:number;lane:number};
 export type Frame={time:number;completed:number;cars:Car[];failed:number};
@@ -24,8 +26,9 @@ type Osm={type:string;id:number;nodes?:number[];geometry?:{lon:number;lat:number
 const roadKinds='motorway|motorway_link|trunk|trunk_link|primary|primary_link|secondary|secondary_link|tertiary|tertiary_link|unclassified|residential|living_street|service';
 const defaultSpeed:Record<string,number>={motorway:120,motorway_link:60,trunk:80,primary:60,secondary:50,tertiary:50,residential:30,living_street:10,service:20};
 export function parseOsm(elements:Osm[],center:Coord,side:Network['side']):Network{
- const nodes:Record<string,Coord>={},roads:Road[]=[],land:Land[]=[];
+ const nodes:Record<string,Coord>={},roads:Road[]=[],land:Land[]=[],nodeControls:Record<string,Rule>={};
  for(const w of elements){const t=w.tags??{};
+ if(w.type==='node'){if(t.highway==='traffic_signals')nodeControls['osm:'+w.id]='signal';else if(t.highway==='stop')nodeControls['osm:'+w.id]='stop';else if(t.highway==='give_way')nodeControls['osm:'+w.id]='yield';continue;}
  if(w.type==='way'&&w.geometry&&w.geometry.length>=4&&w.nodes&&w.nodes[0]===w.nodes.at(-1)&&land.length<15000){
  const kind=t.building&&t.building!=='no'?'building':t.natural==='water'||t.waterway==='riverbank'?'water':['wood','scrub','grassland'].includes(t.natural??'')||['forest','grass','meadow','recreation_ground','village_green'].includes(t.landuse??'')||t.leisure==='park'?'green':null;
  if(kind){const ring:Coord[]=w.geometry.map(g=>[g.lon,g.lat]);if(ring.every(p=>p.every(Number.isFinite)))land.push({kind,ring});}
@@ -39,12 +42,12 @@ export function parseOsm(elements:Osm[],center:Coord,side:Network['side']):Netwo
  }
  if(!roads.length)throw Error('No drivable roads found. Choose another area.');
  if(roads.length>30000)throw Error('Road network too large for this prototype.');
- return {version:1,center,nodes,roads,side,land};
+ return {version:1,center,nodes,roads,side,land,nodeControls};
 }
 export async function importArea(center:Coord,side:Network['side'],signal:AbortSignal,large=false){
  const dy=large ? .016 : .008,dx=dy/Math.max(.25,Math.cos(center[1]*Math.PI/180));
  const [x,y]=center;const bbox=[Math.max(-85,y-dy),Math.max(-180,x-dx),Math.min(85,y+dy),Math.min(180,x+dx)].join(',');
- const query='[out:json][timeout:35];(way["highway"~"^('+roadKinds+')$"]('+bbox+');way["building"]('+bbox+');way["natural"~"^(water|wood|scrub|grassland)$"]('+bbox+');way["landuse"~"^(forest|grass|meadow|recreation_ground|village_green)$"]('+bbox+');way["leisure"="park"]('+bbox+');way["waterway"="riverbank"]('+bbox+'););out geom;';
+ const query='[out:json][timeout:35];(way["highway"~"^('+roadKinds+')$"]('+bbox+');node["highway"~"^(traffic_signals|stop|give_way)$"]('+bbox+'););out geom;';
  const r=await fetch('https://overpass-api.de/api/interpreter',{method:'POST',body:new URLSearchParams({data:query}),signal});
  if(!r.ok)throw Error('Map import failed (HTTP '+r.status+'). Try again later.');
  const json=await r.json();if(!Array.isArray(json.elements))throw Error('Invalid map response.');
@@ -56,9 +59,27 @@ export function mergeNetwork(old:Network,incoming:Network):Network{
  const roads=new Map(incoming.roads.map(r=>[r.id,r]));for(const r of old.roads)roads.set(r.id,r);
  if(roads.size>30000)throw Error('Combined region exceeds 30,000 road segments.');
  const land=new Map<string,Land>();for(const x of [...(old.land??[]),...(incoming.land??[])])land.set(x.kind+':'+x.ring[0]?.join(',')+':'+x.ring.length,x);
- return {...old,center:incoming.center,nodes:{...incoming.nodes,...old.nodes},roads:[...roads.values()],land:[...land.values()].slice(0,20000)};
+ return {...old,center:incoming.center,nodes:{...incoming.nodes,...old.nodes},roads:[...roads.values()],land:[...land.values()].slice(0,20000),nodeControls:{...incoming.nodeControls,...old.nodeControls},junctions:{...incoming.junctions,...old.junctions}};
 }
 export function offsetPoint(p:Coord,q:Coord,t:number,meters:number):Coord{
  const lat=(p[1]+q[1])/2*Math.PI/180,cos=Math.max(.1,Math.cos(lat)),dx=(q[0]-p[0])*cos,dy=q[1]-p[1],len=Math.hypot(dx,dy)||1,k=meters/111195;
  return [p[0]+(q[0]-p[0])*t-dy/len*k/cos,p[1]+(q[1]-p[1])*t+dx/len*k];
 }
+
+export type Approach={id:string;road:string;from:string;name:string;bearing:number;rank:number};
+export type Junction={id:string;point:Coord;approaches:Approach[];branches:number};
+const rank=(kind:string)=>kind.startsWith('motorway')?6:kind.startsWith('trunk')?5:kind.startsWith('primary')?4:kind.startsWith('secondary')?3:kind.startsWith('tertiary')?2:kind==='service'?0:1;
+export function junctionIndex(n:Network):Map<string,Junction>{
+ const neighbors=new Map<string,Set<string>>(),incoming=new Map<string,Approach[]>(),roads=new Map(n.roads.map(r=>[r.id,r]));
+ for(const r of n.roads){if(r.closed||!n.nodes[r.from]||!n.nodes[r.to])continue;for(const [a,b] of [[r.from,r.to],[r.to,r.from]]){const s=neighbors.get(a)??new Set<string>();s.add(b);neighbors.set(a,s);}}
+ for(const e of edges(n)){const r=roads.get(e.road)!,p=n.nodes[e.from],q=n.nodes[e.to],bearing=(Math.atan2((p[0]-q[0])*Math.cos(q[1]*Math.PI/180),p[1]-q[1])*180/Math.PI+360)%360;const list=incoming.get(e.to)??[];list.push({id:e.id,road:e.road,from:e.from,name:r.name,bearing,rank:rank(r.kind)});incoming.set(e.to,list);}
+ const out=new Map<string,Junction>();for(const [id,near] of neighbors){const approaches=incoming.get(id)??[];if(approaches.length&&(near.size>=3||n.nodeControls?.[id]||n.junctions?.[id]))out.set(id,{id,point:n.nodes[id],approaches:approaches.sort((a,b)=>a.bearing-b.bearing),branches:near.size});}return out;
+}
+export function defaultRule(n:Network,j:Junction,a:Approach):Rule{
+ const tagged=n.nodeControls?.[j.id];if(tagged)return tagged;
+ const best=Math.max(...j.approaches.map(x=>x.rank));return a.rank<best?'yield':'auto';
+}
+export function ruleFor(n:Network,j:Junction,a:Approach):Rule{return n.junctions?.[j.id]?.rules[a.id]??defaultRule(n,j,a);}
+export function signalGroup(n:Network,j:Junction,a:Approach):number{return n.junctions?.[j.id]?.groups?.[a.id]??Math.floor(((a.bearing+45)%180)/90);}
+export function signalGreen(n:Network,j:Junction,a:Approach,time:number){const green=Math.max(8,Math.min(90,n.junctions?.[j.id]?.green??25));const half=green+4;const t=time%(half*2);return signalGroup(n,j,a)===Math.floor(t/half)&&t%half<green;}
+export function direction(b:number){return ['N','NE','E','SE','S','SW','W','NW'][Math.round(b/45)%8];}

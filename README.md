@@ -2,16 +2,13 @@
 
 A detailed top-down 2D traffic engineering and regional transport authority simulator.
 
-## v0.3.1 — lane and graphics prototype
+## v0.4 — native vector map and junction control
 
-Hotfix: correct lane-marking opacity syntax and apply traffic heat visibility to the intended layer.
+Run npm install, npm run dev; npm run build outputs dist. MapLibre uses the OpenFreeMap Liberty vector style. Imported existing roads are invisible hit-test geometry; the native basemap is not repainted. Only connectors, closure annotations, selected segments, optional traffic heat, vehicles and junction nodes are overlaid. Labels can be toggled. Base vector roads cannot yet be physically removed or widened; edits affect simulation.
 
-Node.js 22+ recommended. Run npm install, then npm run dev. Production: npm run build (dist).
-Open World, navigate and import a region. Select a 1.8 or 3.6 km approximate square; Expand here merges imported nodes, roads and land polygons with existing edits (30,000 road segment cap). Public Overpass may reject large or frequent imports. Switch Map view / Game view for reference or custom layers. Game view renders imported closed-way buildings, green areas and inland water; coastlines, relation polygons, terrain and unimported geography are not yet represented. Save/load persists the graph, not traffic agents.
+Import a region, then tap a junction node. Nodes represent shared graph intersections (three or more branches) and imported OSM traffic control nodes. Some real junctions are modelled by multiple nodes. Configure each incoming approach with automatic, yield, priority, stop, signal or roundabout-yield rules. Signal groups A/B share configurable green duration and four seconds all-red. Rules affect running traffic without resetting agents and are included in region saves. Default controls use imported OSM node tags and approximate road hierarchy; imported signs may apply to multiple approaches. Stop, priority and roundabout behaviour are simplified; complete conflict geometry, true turn restrictions, lane connectors, pedestrian controls, and coordinated adaptive signals are future work. Existing saves load without reimport, but fresh imports add tagged controls.
 
-Traffic runs on a directional lane graph with lane occupancy, basic following, adjacent lane changes, simplified junction admission, synthetic trips and up to 1,000 vehicles. Real turn restrictions, signal phases, priority rules, full conflict geometry and roundabout-specific behaviour are not implemented. Road widths and lane positions are approximate; shared-node intersections are connected, but new crossings are not automatically split. Straight and quadratic curved connectors snap to existing road nodes. Road and lane edits restart traffic. Heat overlay is based on current vehicle speed, not measured density or real-world traffic. Old v0.2 saved regions can load but need reimport/expansion to acquire land layers. All edits remain local.
-
-Map data © OpenStreetMap contributors, https://www.openstreetmap.org/copyright (ODbL). Public map tiles and Overpass are development dependencies with usage limits, not guaranteed services. Do not bulk download or prefetch tiles. Production and large regional maps need a suitable tile provider and prepared OSM extracts.
+Map data © OpenStreetMap contributors (ODbL); vector tiles from OpenFreeMap. Public Overpass import is subject to limits. Traffic is synthetic, not live. Region expansion and saved edits are retained; network topology edits still restart traffic. No paid backend required.
 
 ## Agreed design direction
 - Freeform roads, optional snapping, lane connections, grade separation and junction templates.

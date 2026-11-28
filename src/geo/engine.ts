@@ -1,13 +1,29 @@
-import {edges,offsetPoint,type Network,type Edge,type Frame,type Car} from './network';
-type Agent={id:number;route:Edge[];index:number;s:number;speed:number;lane:number;kind:'car'|'truck';color:number};
+import {edges,offsetPoint,junctionIndex,ruleFor,signalGreen,type JunctionConfig,type Junction,type Approach,type Network,type Edge,type Frame,type Car} from './network';
+type Agent={id:number;route:Edge[];index:number;s:number;speed:number;lane:number;kind:'car'|'truck';color:number;stopEdge?:string;stopSince?:number};
 class Heap{a:{node:string;cost:number}[]=[];push(v:{node:string;cost:number}){let i=this.a.length;this.a.push(v);while(i){const p=(i-1)>>1;if(this.a[p].cost<=v.cost)break;this.a[i]=this.a[p];i=p;}this.a[i]=v;}pop(){const top=this.a[0],last=this.a.pop();if(this.a.length&&last){let i=0;while(i*2+1<this.a.length){let c=i*2+1;if(c+1<this.a.length&&this.a[c+1].cost<this.a[c].cost)c++;if(this.a[c].cost>=last.cost)break;this.a[i]=this.a[c];i=c;}this.a[i]=last;}return top;}}
 
 const length=(a:Agent)=>a.kind==='truck'?10:4.5;
 const gap=(a:Agent)=>length(a)+2;
 const key=(e:Edge,lane:number)=>e.id+':'+lane;
 export class GeoEngine{
- time=0;completed=0;failed=0;demand=1;agents:Agent[]=[];nextId=1;spawn=0;adj=new Map<string,Edge[]>();origins:string[]=[];all:Edge[]=[];degree=new Map<string,number>();
- constructor(public network:Network){this.all=edges(network);for(const e of this.all){const a=this.adj.get(e.from)??[];a.push(e);this.adj.set(e.from,a);}for(const r of network.roads){if(r.closed)continue;for(const id of [r.from,r.to])this.degree.set(id,(this.degree.get(id)??0)+1);}this.origins=[...this.adj.keys()];}
+ time=0;completed=0;failed=0;demand=1;agents:Agent[]=[];nextId=1;spawn=0;adj=new Map<string,Edge[]>();origins:string[]=[];all:Edge[]=[];degree=new Map<string,number>();controls:Map<string,Junction>;locks=new Map<string,{until:number;edge:string}>();
+ constructor(public network:Network){this.controls=junctionIndex(network);this.all=edges(network);for(const e of this.all){const a=this.adj.get(e.from)??[];a.push(e);this.adj.set(e.from,a);}for(const r of network.roads){if(r.closed)continue;for(const id of [r.from,r.to])this.degree.set(id,(this.degree.get(id)??0)+1);}this.origins=[...this.adj.keys()];}
+ updateControls(config:Record<string,JunctionConfig>){this.network={...this.network,junctions:config};this.controls=junctionIndex(this.network);}
+ permitted(a:Agent,e:Edge,waiting:Map<string,Set<string>>,atStop:boolean){
+  const j=this.controls.get(e.to);if(!j)return true;
+  const p=j.approaches.find(x=>x.id===e.id);if(!p)return true;
+  const r=ruleFor(this.network,j,p);
+  if(r==='signal')return signalGreen(this.network,j,p,this.time);
+  if(r==='stop'){
+   if(atStop&&a.speed<.15){if(a.stopEdge!==e.id){a.stopEdge=e.id;a.stopSince=this.time;}}
+   if(a.stopEdge!==e.id||this.time-(a.stopSince??this.time)<1)return false;
+  }
+  if(r==='yield'||r==='roundabout'||r==='stop'||r==='auto'){
+   const rank=(x:Approach)=>{const v=ruleFor(this.network,j,x);return v==='priority'?100:v==='signal'?(signalGreen(this.network,j,x,this.time)?100:-100):v==='auto'?20+x.rank:v==='yield'||v==='roundabout'?10+x.rank:x.rank;};
+   const own=rank(p);if(j.approaches.some(x=>x.id!==p.id&&waiting.get(j.id)?.has(x.id)&&rank(x)>own))return false;
+  }
+  return true;
+ }
   route(from:string,to:string){const heap=new Heap(),cost=new Map<string,number>([[from,0]]),prev=new Map<string,Edge>();heap.push({node:from,cost:0});let visited=0;while(heap.a.length&&visited++<30000){const v=heap.pop();if(v.cost!==cost.get(v.node))continue;if(v.node===to){const out:Edge[]=[];let at=to;while(at!==from){const e=prev.get(at);if(!e)return [];out.push(e);at=e.from;}return out.reverse();}for(const e of this.adj.get(v.node)??[]){const c=v.cost+e.length/e.speed;if(c<(cost.get(e.to)??Infinity)){cost.set(e.to,c);prev.set(e.to,e);heap.push({node:e.to,cost:c});}}}return [];}
 
  step(dt:number){
@@ -25,7 +41,9 @@ export class GeoEngine{
   }if(!added)this.failed++;
  }
  const ordered=[...occupied.values()].flatMap(l=>[...l].sort((a,b)=>b.s-a.s));
- const done=new Set<number>(), junctions=new Map<string,string>();
+ const done=new Set<number>(), waiting=new Map<string,Set<string>>();
+ for(const a of this.agents){let remaining=0;for(let i=a.index;i<Math.min(a.route.length,a.index+45);i++){const ed=a.route[i];remaining+=ed.length-(i===a.index?a.s:0);if(remaining>20)break;if(this.controls.has(ed.to)&&i<a.route.length-1){const set=waiting.get(ed.to)??new Set<string>();set.add(ed.id);waiting.set(ed.to,set);break;}}}
+ for(const [id,lock] of this.locks)if(lock.until<=this.time)this.locks.delete(id);
  const available=(a:Agent,e:Edge,lane:number)=>{let room=Infinity;for(const v of occupied.get(key(e,lane))??[]){if(v!==a&&v.s>=a.s)room=Math.min(room,Math.max(0,v.s-a.s-gap(v)));}return room;};
  for(const a of ordered){
   let e=a.route[a.index],room=available(a,e,a.lane);
@@ -40,6 +58,18 @@ export class GeoEngine{
    for(const v of occupied.get(key(next,l))??[]){if(v!==a)room=Math.min(room,Math.max(0,look+v.s-gap(v)));}
    look+=next.length;
   }
+  if(a.index<a.route.length-1){
+   let dist=0;
+   for(let i=a.index;i<Math.min(a.route.length-1,a.index+45);i++){
+    const ed=a.route[i];dist+=ed.length-(i===a.index?a.s:0);
+    if(dist>Math.max(45,a.speed*a.speed/6+15))break;
+    if(this.controls.has(ed.to)){
+     const atStop=i===a.index&&dist<=.75;
+     if(!this.permitted(a,ed,waiting,atStop))room=Math.min(room,Math.max(0,dist-.35));
+     break;
+    }
+   }
+  }
   const maxSpeed=Math.min(e.speed,a.kind==='truck'?23:36),target=Math.min(maxSpeed,Math.sqrt(2*3*room));
   a.speed=Math.max(0,Math.min(target,a.speed+(a.kind==='truck'?1.2:2.3)*dt));
   let move=Math.min(room,a.speed*dt);let transitions=0;
@@ -48,9 +78,9 @@ export class GeoEngine{
    if(move<rest){a.s+=move;break;}
    const next=a.route[a.index+1];if(!next){remove(a);done.add(a.id);this.completed++;break;}
    const lane=Math.min(a.lane,next.lanes-1);
-   const controlled=(this.degree.get(e.to)??0)>2, reservation=junctions.get(e.to);
-   if(!free(next,lane,gap(a),a)||(controlled&&reservation!==undefined&&reservation!==e.id)){a.s=Math.max(a.s,e.length-.05);a.speed=0;break;}
-   if(controlled)junctions.set(e.to,e.id);
+   const controlled=this.controls.has(e.to), reservation=this.locks.get(e.to);
+   if(!free(next,lane,gap(a),a)||(controlled&&(!this.permitted(a,e,waiting,true)||(reservation!==undefined&&reservation.edge!==e.id)))){a.s=Math.max(a.s,e.length-.05);a.speed=0;break;}
+   if(controlled)this.locks.set(e.to,{edge:e.id,until:this.time+1.5});a.stopEdge=undefined;a.stopSince=undefined;
    remove(a);move-=rest;a.index++;a.lane=lane;a.s=0;add(a);
   }
  }
