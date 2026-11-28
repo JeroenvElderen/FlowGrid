@@ -2,7 +2,9 @@
 
 A detailed top-down 2D traffic engineering and regional transport authority simulator.
 
-## v0.2 — real-world prototype
+## v0.2.1 — real-world prototype
+
+Deployment refresh: version bump only; simulation functionality is unchanged.
 Node.js 22+ recommended. Run npm install, then npm run dev. Production: npm run build (dist).
 Open the map, navigate to an area, and press Import map centre. Bray, Ireland is the default camera position. A small region is imported from the public Overpass API on demand. Select a road segment to change its speed, directionality or closure; Draw connector connects two existing nearby graph nodes. Save region stores the graph and modifications in IndexedDB, not the traffic state. Network edits reset traffic. All modifications are local to the game; no writes are sent to OSM.
 
