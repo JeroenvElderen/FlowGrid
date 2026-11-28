@@ -8,7 +8,19 @@ export class GeoEngine{
  step(dt:number){this.time+=dt;this.spawn-=dt;
  const occupied=new Map<string,Agent[]>();for(const a of this.agents){const k=a.route[a.index].id;const list=occupied.get(k)??[];list.push(a);occupied.set(k,list);}
  if(this.spawn<=0&&this.agents.length<350&&this.origins.length>1){this.spawn=2/this.demand;let added=false;for(let i=0;i<3&&!added;i++){const from=this.origins[Math.floor(Math.random()*this.origins.length)],to=this.origins[Math.floor(Math.random()*this.origins.length)];if(from===to)continue;const r=this.route(from,to);if(!r.length||r.reduce((s,e)=>s+e.length,0)<100)continue;if((occupied.get(r[0].id)??[]).some(a=>a.s<8))continue;const a={id:this.nextId++,route:r,index:0,s:0,speed:0};this.agents.push(a);const list=occupied.get(r[0].id)??[];list.push(a);occupied.set(r[0].id,list);added=true;}if(!added)this.failed++;}
- const done=new Set<number>();for(const list of occupied.values()){list.sort((a,b)=>b.s-a.s);for(let i=0;i<list.length;i++){const a=list[i],e=a.route[a.index],lead=list[i-1];const gap=lead?Math.max(0,lead.s-a.s-7):Infinity;const next=a.route[a.index+1];const blocked=next&&((occupied.get(next.id)??[]).some(v=>v!==a&&v.s<7));const room=Math.min(gap,blocked?Math.max(0,e.length-a.s-1):Infinity);const target=Math.min(e.speed,Math.sqrt(2*3*room));a.speed=Math.min(target,a.speed+2*dt);a.s+=Math.min(room,a.speed*dt);if(a.s>=e.length){if(!next){done.add(a.id);this.completed++;}else if((occupied.get(next.id)??[]).some(v=>v!==a&&v.s<7)){a.s=e.length;a.speed=0;}else{a.index++;a.s=0;const nextList=occupied.get(next.id)??[];if(!occupied.has(next.id))occupied.set(next.id,nextList);nextList.push(a);}}}}
+ const done=new Set<number>();
+ // Snapshot traversal groups so a car entering another edge cannot be stepped twice.
+ const groups=[...occupied.values()].map(list=>[...list].sort((a,b)=>b.s-a.s));
+ const nearEntry=(edge:Edge,agent:Agent)=>(occupied.get(edge.id)??[]).some(v=>v!==agent&&!done.has(v.id)&&v.route[v.index].id===edge.id&&v.s<7);
+ for(const list of groups){for(let i=0;i<list.length;i++){
+  const a=list[i],e=a.route[a.index],lead=list[i-1];
+  const gap=lead&&!done.has(lead.id)&&lead.route[lead.index].id===e.id?Math.max(0,lead.s-a.s-7):Infinity;
+  const next=a.route[a.index+1];const blocked=next&&nearEntry(next,a);
+  const room=Math.min(gap,blocked?Math.max(0,e.length-a.s-1):Infinity);
+  const target=Math.min(e.speed,Math.sqrt(2*3*room));a.speed=Math.min(target,a.speed+2*dt);a.s+=Math.min(room,a.speed*dt);
+  if(a.s>=e.length){if(!next){done.add(a.id);this.completed++;}else if(nearEntry(next,a)){a.s=e.length;a.speed=0;}else{a.index++;a.s=0;const nextList=occupied.get(next.id)??[];if(!occupied.has(next.id))occupied.set(next.id,nextList);nextList.push(a);}}
+ }}
+
  this.agents=this.agents.filter(a=>!done.has(a.id));
  }
  frame():Frame{return {time:this.time,completed:this.completed,failed:this.failed,cars:this.agents.map(a=>{const e=a.route[a.index],p=this.network.nodes[e.from],q=this.network.nodes[e.to],t=Math.min(1,a.s/e.length),lat=(p[1]+q[1])/2*Math.PI/180;const dx=(q[0]-p[0])*Math.cos(lat),dy=q[1]-p[1],len=Math.hypot(dx,dy)||1,k=(this.network.side==='left'?1:-1)*.000018;const position:Coord=[p[0]+(q[0]-p[0])*t-dy/len*k/Math.max(.1,Math.cos(lat)),p[1]+(q[1]-p[1])*t+dx/len*k];return {id:a.id,edge:e.id,position,speed:a.speed};})};}
