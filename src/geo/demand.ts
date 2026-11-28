@@ -1,4 +1,4 @@
-import {edges,distance,type Network,type PlaceKind,type Coord} from './network';
+import {edges,distance,type Network,type PlaceKind,type Coord,type VehicleKind} from './network';
 type Weighted={id:string;weight:number};
 export type Pool={ids:string[];totals:number[];total:number};
 export type DemandModel={pools:Record<PlaceKind,Pool>;all:Pool;places:number};
@@ -45,5 +45,5 @@ export function trip(model:DemandModel,h:number,choice:number,a:number,b:number,
  else if(h>=10&&h<15){[from,to]=choice<.38?['home','shop']:choice<.65?['shop','home']:choice<.82?['work','shop']:['gateway','work'];}
  else{[from,to]=choice<.55?['home','gateway']:['gateway','home'];}
  const truck=vehicle<(h>=6&&h<18?.12:.20);if(truck){from=choice<.5?'gateway':'work';to=choice<.5?'work':'gateway';}
- return {from:pick(model.pools[from],a),to:pick(model.pools[to],b),kind:truck?'truck' as const:'car' as const};
+ const kind:VehicleKind=truck?'truck':vehicle<.25?'bus':vehicle<.30?'taxi':'car';return {from:pick(model.pools[from],a),to:pick(model.pools[to],b),kind};
 }

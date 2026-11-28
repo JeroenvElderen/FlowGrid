@@ -1,15 +1,18 @@
 export type Coord=[number,number];
-export type Road={id:string;from:string;to:string;kind:string;name:string;oneway:boolean;lanes:number;speed:number;closed:boolean;custom?:boolean;forwardLanes?:number;backwardLanes?:number};
+export type VehicleKind='car'|'truck'|'bus'|'taxi';
+export type LaneAccess='general'|'bus'|'busTaxi'|'bicycle'|'closed';
+export type Lane={access:LaneAccess;turns?:Turn[];schedule?:{start:number;end:number}};
+export type Road={id:string;from:string;to:string;kind:string;name:string;oneway:boolean;lanes:number;speed:number;closed:boolean;custom?:boolean;forwardLanes?:number;backwardLanes?:number;forwardLaneData?:Lane[];backwardLaneData?:Lane[]};
 export type Land={kind:'building'|'water'|'green';ring:Coord[]};
 export type Rule='auto'|'yield'|'priority'|'stop'|'signal'|'roundabout';
 export type Turn='left'|'straight'|'right'|'uturn';
 export const TURNS:Turn[]=['left','straight','right','uturn'];
-export type JunctionConfig={rules:Record<string,Rule>;green:number;groups?:Record<string,number>;phaseCount?:number;phaseSeconds?:number[];movements?:Record<string,Partial<Record<Turn,number>>>};
+export type JunctionConfig={rules:Record<string,Rule>;green:number;groups?:Record<string,number>;phaseCount?:number;phaseSeconds?:number[];movements?:Record<string,Partial<Record<Turn,number>>>;laneMovements?:Record<string,Record<number,Partial<Record<Turn,number>>>>};
 export type PlaceKind='home'|'work'|'shop'|'school'|'gateway';
 export type Place={id:string;point:Coord;kind:PlaceKind;weight:number};
 export type Network={version:1;center:Coord;nodes:Record<string,Coord>;roads:Road[];side:'left'|'right';land?:Land[];junctions?:Record<string,JunctionConfig>;nodeControls?:Record<string,Rule>;places?:Place[]};
-export type Edge={id:string;road:string;from:string;to:string;length:number;speed:number;lanes:number;reverse:boolean;oppositeLanes:number};
-export type Car={id:number;edge:string;position:Coord;speed:number;bearing:number;kind:'car'|'truck';color:number;lane:number};
+export type Edge={id:string;road:string;from:string;to:string;length:number;speed:number;lanes:number;reverse:boolean;oppositeLanes:number;laneData:Lane[]};
+export type Car={id:number;edge:string;position:Coord;speed:number;bearing:number;kind:VehicleKind;color:number;lane:number};
 export type Metrics={time:number;requested:number;admitted:number;completed:number;failed:number;pending:number;active:number;stopped:number;avgTrip:number|null;stoppedSeconds:number;vehicleSeconds:number;avgSpeed:number|null};
 export type Frame={time:number;completed:number;cars:Car[];failed:number;metrics:Metrics};
 export type Comparison={before:Metrics;after:Metrics;duration:number;demand:number;seed:number;startHour:number};
@@ -23,15 +26,42 @@ export function laneCounts(r:Road):[number,number]{
  const forward=Math.max(1,Math.min(total-1,r.forwardLanes??(r.backwardLanes?total-r.backwardLanes:Math.ceil(total/2))));
  return [forward,total-forward];
 }
+export function roadLanes(r:Road,reverse=false):Lane[]{const count=laneCounts(r)[reverse?1:0],data=reverse?r.backwardLaneData:r.forwardLaneData;return Array.from({length:count},(_,i)=>data?.[i]??{access:'general'});}
+export function laneAccess(l:Lane,hour:number):LaneAccess{if(!l.schedule)return l.access;const h=((hour%24)+24)%24,{start,end}=l.schedule;return (start===end|| (start<end?h>=start&&h<end:h>=start||h<end))?l.access:'general';}
+export function laneAllows(l:Lane,kind:VehicleKind,hour:number,turn?:Turn){const access=laneAccess(l,hour);return (access==='general'||access==='bus'&&kind==='bus'||access==='busTaxi'&&(kind==='bus'||kind==='taxi'))&&(!turn||!l.turns||l.turns.includes(turn));}
 export function edges(n:Network):Edge[]{return n.roads.flatMap(r=>{
  if(r.closed||!n.nodes[r.from]||!n.nodes[r.to])return [];
  const length=distance(n.nodes[r.from],n.nodes[r.to]);if(length<.3)return [];
- const [f,b]=laneCounts(r);const e:Edge={id:r.id+':f',road:r.id,from:r.from,to:r.to,length,speed:r.speed/3.6,lanes:f,reverse:false,oppositeLanes:b};
- return r.oneway?[e]:[e,{...e,id:r.id+':r',from:r.to,to:r.from,lanes:b,reverse:true,oppositeLanes:f}];
+ const [f,b]=laneCounts(r);const e:Edge={id:r.id+':f',road:r.id,from:r.from,to:r.to,length,speed:r.speed/3.6,lanes:f,reverse:false,oppositeLanes:b,laneData:roadLanes(r)};
+ return r.oneway?[e]:[e,{...e,id:r.id+':r',from:r.to,to:r.from,lanes:b,reverse:true,oppositeLanes:f,laneData:roadLanes(r,true)}];
 });}
 type Osm={type:string;id:number;lat?:number;lon?:number;center?:{lat:number;lon:number};nodes?:number[];geometry?:{lon:number;lat:number}[];tags?:Record<string,string>};
 const roadKinds='motorway|motorway_link|trunk|trunk_link|primary|primary_link|secondary|secondary_link|tertiary|tertiary_link|unclassified|residential|living_street|service';
 const defaultSpeed:Record<string,number>={motorway:120,motorway_link:60,trunk:80,primary:60,secondary:50,tertiary:50,residential:30,living_street:10,service:20};
+// OSM lane lists are ordered left to right in the relevant direction of travel.
+function importLanes(t:Record<string,string>,count:number,dir:'forward'|'backward',oneway:boolean,side:Network['side']):Lane[]{
+ const tag=(key:string)=>t[key+':'+dir]??(oneway?t[key]:undefined);
+ const list=(key:string)=>(tag(key)??'').split('|');
+ const bus=list('bus:lanes'),psv=list('psv:lanes'),taxi=list('taxi:lanes'),motor=list('motor_vehicle:lanes'),car=list('motorcar:lanes'),access=list('access:lanes'),bicycle=list('bicycle:lanes'),turn=list('turn:lanes');
+ const yes=(v:string|undefined)=>v==='yes'||v==='designated'||v==='permissive';
+ const no=(v:string|undefined)=>v==='no'||v==='private';
+ const out:Lane[]=Array.from({length:count},(_,i)=>{
+ const restricted=no(motor[i])||no(car[i])||no(access[i]);
+ const busOnly=bus[i]==='designated'||psv[i]==='designated'||restricted&&(yes(bus[i])||yes(psv[i]));
+ let type:LaneAccess=busOnly?(yes(taxi[i])||yes(psv[i])?'busTaxi':'bus'):bicycle[i]==='designated'&&restricted?'bicycle':restricted?'closed':'general';
+ if(t.highway==='busway')type='bus';
+ const turns=(turn[i]??'').split(';').map(v=>v==='through'?'straight':v==='slight_left'||v==='sharp_left'?'left':v==='slight_right'||v==='sharp_right'?'right':v==='reverse'?'uturn':v).filter((v):v is Turn=>TURNS.includes(v as Turn));
+ return {access:type,turns:turns.length?turns:undefined};
+ });
+ const curbSide=dir==='forward'?(side==='left'?'left':'right'):(side==='left'?'right':'left');
+ const curbBus=t['busway:'+curbSide]==='lane'||t['busway:both']==='lane'||(oneway&&t.busway==='lane');
+ const number=Number(tag('lanes:bus')??tag('lanes:psv')??(curbBus?1:0));
+ if(number>0&&!out.some(l=>l.access==='bus'||l.access==='busTaxi'))for(let i=0;i<Math.min(count,number);i++)out[side==='left'?i:count-1-i].access=tag('lanes:psv')?'busTaxi':'bus';
+ // Common simple daily bus/vehicle conditional syntax only; weekday-specific schedules stay manual.
+ const conditional=tag('motor_vehicle:lanes:conditional')??tag('motorcar:lanes:conditional');
+ if(conditional){const parts=conditional.split('|');for(let i=0;i<count;i++){const match=parts[i]?.match(/^no\s*@\s*\(\s*(\d{1,2}):(\d{2})\s*-\s*(\d{1,2}):(\d{2})\s*\)$/);if(match&&(yes(bus[i])||yes(psv[i]))){out[i].access=yes(taxi[i])||yes(psv[i])?'busTaxi':'bus';out[i].schedule={start:Number(match[1])+Number(match[2])/60,end:Number(match[3])+Number(match[4])/60};}}}
+ return out;
+}
 export function parseOsm(elements:Osm[],center:Coord,side:Network['side']):Network{
  const nodes:Record<string,Coord>={},roads:Road[]=[],land:Land[]=[],nodeControls:Record<string,Rule>={},places:Place[]=[];
  for(const w of elements){const t=w.tags??{};
@@ -47,9 +77,13 @@ export function parseOsm(elements:Osm[],center:Coord,side:Network['side']):Netwo
  if(w.type!=='way'||!w.nodes||!w.geometry||!t.highway||!new RegExp('^('+roadKinds+')$').test(t.highway)||['private','no'].includes(t.motor_vehicle??t.motorcar??t.access??''))continue;
  const reverse=t.oneway==='-1';const oneway=reverse||['yes','1','true'].includes(t.oneway??'')||(!t.oneway&&(t.junction==='roundabout'||t.highway==='motorway'));
  let speed=parseFloat(t.maxspeed??'');if(t.maxspeed?.includes('mph'))speed*=1.609344;if(!Number.isFinite(speed)||speed<5||speed>150)speed=defaultSpeed[t.highway]??40;
- const lanes=Math.min(12,Math.max(1,parseInt(t.lanes??'',10)||(oneway?1:2)));
+ const ftag=parseInt(t[reverse?'lanes:backward':'lanes:forward']??'',10)||undefined,btag=parseInt(t[reverse?'lanes:forward':'lanes:backward']??'',10)||undefined;
+ const directional=(ftag??(!oneway&&btag?1:0))+(btag??(!oneway&&ftag?1:0));
+ const lanes=Math.min(12,Math.max(1,parseInt(t.lanes??'',10)||(directional|| (oneway?1:2))));
+ const [fc,bc]=laneCounts({oneway,lanes,forwardLanes:ftag,backwardLanes:btag} as Road);
+ const forwardLaneData=importLanes(t,fc,reverse?'backward':'forward',oneway,side),backwardLaneData=importLanes(t,bc,reverse?'forward':'backward',false,side);
  for(let i=0;i<w.nodes.length;i++){const g=w.geometry[i];if(g&&Number.isFinite(g.lon)&&Number.isFinite(g.lat))nodes['osm:'+w.nodes[i]]=[g.lon,g.lat];}
- for(let i=1;i<w.nodes.length;i++){const a='osm:'+w.nodes[i-1],b='osm:'+w.nodes[i];if(a===b||!nodes[a]||!nodes[b]||distance(nodes[a],nodes[b])<.3)continue;roads.push({id:'osm:'+w.id+':'+i,from:reverse?b:a,to:reverse?a:b,kind:t.highway,name:t.name??t.ref??t.highway.replaceAll('_',' '),oneway,lanes,speed,closed:false,forwardLanes:parseInt(t[reverse?'lanes:backward':'lanes:forward']??'',10)||undefined,backwardLanes:parseInt(t[reverse?'lanes:forward':'lanes:backward']??'',10)||undefined});}
+ for(let i=1;i<w.nodes.length;i++){const a='osm:'+w.nodes[i-1],b='osm:'+w.nodes[i];if(a===b||!nodes[a]||!nodes[b]||distance(nodes[a],nodes[b])<.3)continue;roads.push({id:'osm:'+w.id+':'+i,from:reverse?b:a,to:reverse?a:b,kind:t.highway,name:t.name??t.ref??t.highway.replaceAll('_',' '),oneway,lanes,speed,closed:false,forwardLanes:ftag,backwardLanes:btag,forwardLaneData,backwardLaneData});}
  }
  if(!roads.length)throw Error('No drivable roads found. Choose another area.');
  if(roads.length>30000)throw Error('Road network too large for this prototype.');
@@ -77,13 +111,13 @@ export function offsetPoint(p:Coord,q:Coord,t:number,meters:number):Coord{
  return [p[0]+(q[0]-p[0])*t-dy/len*k/cos,p[1]+(q[1]-p[1])*t+dx/len*k];
 }
 
-export type Approach={id:string;road:string;from:string;name:string;bearing:number;rank:number};
+export type Approach={id:string;road:string;from:string;name:string;bearing:number;rank:number;lanes:Lane[];reverse:boolean};
 export type Junction={id:string;point:Coord;approaches:Approach[];outgoing:Edge[];branches:number};
 const rank=(kind:string)=>kind.startsWith('motorway')?6:kind.startsWith('trunk')?5:kind.startsWith('primary')?4:kind.startsWith('secondary')?3:kind.startsWith('tertiary')?2:kind==='service'?0:1;
 export function junctionIndex(n:Network):Map<string,Junction>{
  const neighbors=new Map<string,Set<string>>(),incoming=new Map<string,Approach[]>(),outgoing=new Map<string,Edge[]>(),roads=new Map(n.roads.map(r=>[r.id,r]));
  for(const r of n.roads){if(r.closed||!n.nodes[r.from]||!n.nodes[r.to])continue;for(const [a,b] of [[r.from,r.to],[r.to,r.from]]){const s=neighbors.get(a)??new Set<string>();s.add(b);neighbors.set(a,s);}}
- for(const e of edges(n)){const outs=outgoing.get(e.from)??[];outs.push(e);outgoing.set(e.from,outs);const r=roads.get(e.road)!,p=n.nodes[e.from],q=n.nodes[e.to],bearing=(Math.atan2((p[0]-q[0])*Math.cos(q[1]*Math.PI/180),p[1]-q[1])*180/Math.PI+360)%360;const list=incoming.get(e.to)??[];list.push({id:e.id,road:e.road,from:e.from,name:r.name,bearing,rank:rank(r.kind)});incoming.set(e.to,list);}
+ for(const e of edges(n)){const outs=outgoing.get(e.from)??[];outs.push(e);outgoing.set(e.from,outs);const r=roads.get(e.road)!,p=n.nodes[e.from],q=n.nodes[e.to],bearing=(Math.atan2((p[0]-q[0])*Math.cos(q[1]*Math.PI/180),p[1]-q[1])*180/Math.PI+360)%360;const list=incoming.get(e.to)??[];list.push({id:e.id,road:e.road,from:e.from,name:r.name,bearing,rank:rank(r.kind),lanes:e.laneData,reverse:e.reverse});incoming.set(e.to,list);}
  const out=new Map<string,Junction>();for(const [id,near] of neighbors){const approaches=incoming.get(id)??[];if(approaches.length&&(near.size>=3||n.nodeControls?.[id]||n.junctions?.[id]))out.set(id,{id,point:n.nodes[id],approaches:approaches.sort((a,b)=>a.bearing-b.bearing),outgoing:outgoing.get(id)??[],branches:near.size});}return out;
 }
 // All imported approaches are uncontrolled until the player installs a control.
@@ -105,16 +139,16 @@ export function availableTurns(n:Network,j:Junction,a:Approach):Turn[]{
 }
 export function phaseCount(n:Network,j:Junction){return Math.max(2,Math.min(4,n.junctions?.[j.id]?.phaseCount??2));}
 export function phaseDuration(n:Network,j:Junction,phase:number){return Math.max(5,Math.min(120,n.junctions?.[j.id]?.phaseSeconds?.[phase]??n.junctions?.[j.id]?.green??25));}
-export function movementMask(n:Network,j:Junction,a:Approach,turn:Turn){
- return (n.junctions?.[j.id]?.movements?.[a.id]?.[turn]??(1<<signalGroup(n,j,a)))&((1<<phaseCount(n,j))-1);
+export function movementMask(n:Network,j:Junction,a:Approach,turn:Turn,lane?:number){
+ return ((lane===undefined?undefined:n.junctions?.[j.id]?.laneMovements?.[a.id]?.[lane]?.[turn])??n.junctions?.[j.id]?.movements?.[a.id]?.[turn]??(1<<signalGroup(n,j,a)))&((1<<phaseCount(n,j))-1);
 }
 export function activePhase(n:Network,j:Junction,time:number):number{
  const count=phaseCount(n,j),durations=Array.from({length:count},(_,i)=>phaseDuration(n,j,i)),cycle=durations.reduce((s,v)=>s+v+4,0);
  let t=((time%cycle)+cycle)%cycle;
  for(let i=0;i<count;i++){if(t<durations[i])return i;if(t<durations[i]+4)return -1;t-=durations[i]+4;}return -1;
 }
-export function signalGreen(n:Network,j:Junction,a:Approach,time:number,turn?:Turn){
+export function signalGreen(n:Network,j:Junction,a:Approach,time:number,turn?:Turn,lane?:number){
  const phase=activePhase(n,j,time);if(phase<0)return false;
- return turn!==undefined?Boolean(movementMask(n,j,a,turn)&(1<<phase)):TURNS.some(t=>Boolean(movementMask(n,j,a,t)&(1<<phase)));
+ return turn!==undefined?Boolean(movementMask(n,j,a,turn,lane)&(1<<phase)):TURNS.some(t=>Boolean(movementMask(n,j,a,t)&(1<<phase)));
 }
 export function direction(b:number){return ['N','NE','E','SE','S','SW','W','NW'][Math.round(b/45)%8];}

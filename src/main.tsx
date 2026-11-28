@@ -2,14 +2,14 @@ import {useEffect,useMemo,useRef,useState} from 'react';
 import {createRoot} from 'react-dom/client';
 import type {Map as GLMap} from 'maplibre-gl';
 import 'maplibre-gl/dist/maplibre-gl.css';
-import {BRAY,emptyFrame,importArea,nearestNode,distance,mergeNetwork,junctionIndex,ruleFor,signalGreen,direction,availableTurns,movementMask,phaseCount,phaseDuration,activePhase,type Turn,type Rule,type JunctionConfig,type Coord,type Network,type Frame,type Comparison,type Metrics} from './geo/network';
+import {BRAY,emptyFrame,importArea,nearestNode,distance,mergeNetwork,junctionIndex,ruleFor,signalGreen,direction,availableTurns,movementMask,phaseCount,phaseDuration,activePhase,roadLanes,laneAccess,TURNS,type Lane,type LaneAccess,type Turn,type Rule,type JunctionConfig,type Coord,type Network,type Frame,type Comparison,type Metrics} from './geo/network';
 import {makeMap,setup,showNetwork,showTraffic,setReference,setCongestion,setJunctions,showJunctions,showApproaches} from './geo/map';
 import {demandFactor,hourAt} from './geo/demand';
 import {saveRegion,loadRegion} from './geo/storage';
 import './style.css';
 function App(){
  const host=useRef<HTMLDivElement>(null),map=useRef<GLMap|null>(null),worker=useRef<Worker|null>(null),world=useRef<Network|null>(null),abort=useRef<AbortController|null>(null),mode=useRef<'select'|'draw'|'curve'>('select'),start=useRef<string|null>(null),bend=useRef<Coord|null>(null),heatRef=useRef(true),baseline=useRef<Network|null>(null),experiment=useRef<Worker|null>(null);
- const [network,setNetwork]=useState<Network|null>(null),[frame,setFrame]=useState<Frame>(emptyFrame),[speed,setSpeed]=useState(1),[demand,setDemand]=useState(1),[side,setSide]=useState<'left'|'right'>('left'),[status,setStatus]=useState('Move the map and import a region.'),[ready,setReady]=useState(false),[busy,setBusy]=useState(false),[selected,setSelected]=useState(''),[tool,setTool]=useState<'select'|'draw'|'curve'>('select'),[center,setCenter]=useState<Coord>(BRAY),[reference,setRef]=useState(true),[heat,setHeat]=useState(true),[large,setLarge]=useState(false),[panel,setPanel]=useState<'world'|'traffic'|'build'|'compare'|null>('world'),[nodesVisible,setNodesVisible]=useState(true),[junctionId,setJunctionId]=useState(''),[approachId,setApproachId]=useState(''),[result,setResult]=useState<Comparison|null>(null),[progress,setProgress]=useState<number|null>(null),[duration,setDuration]=useState(600),[startHour,setStartHour]=useState(7.5);
+ const [network,setNetwork]=useState<Network|null>(null),[frame,setFrame]=useState<Frame>(emptyFrame),[speed,setSpeed]=useState(1),[demand,setDemand]=useState(1),[side,setSide]=useState<'left'|'right'>('left'),[status,setStatus]=useState('Move the map and import a region.'),[ready,setReady]=useState(false),[busy,setBusy]=useState(false),[selected,setSelected]=useState(''),[tool,setTool]=useState<'select'|'draw'|'curve'>('select'),[center,setCenter]=useState<Coord>(BRAY),[reference,setRef]=useState(true),[heat,setHeat]=useState(true),[large,setLarge]=useState(false),[panel,setPanel]=useState<'world'|'traffic'|'build'|'compare'|null>('world'),[nodesVisible,setNodesVisible]=useState(true),[junctionId,setJunctionId]=useState(''),[approachId,setApproachId]=useState(''),[laneIndex,setLaneIndex]=useState(0),[result,setResult]=useState<Comparison|null>(null),[progress,setProgress]=useState<number|null>(null),[duration,setDuration]=useState(600),[startHour,setStartHour]=useState(7.5);
  function clearExperiment(){experiment.current?.terminate();experiment.current=null;setProgress(null);setResult(null);}
  function apply(n:Network){clearExperiment();start.current=null;bend.current=null;world.current=n;setNetwork(n);setSelected('');setJunctionId('');setApproachId('');map.current?.setFilter('junction-selected',['==',['get','id'],'']);map.current?.setFilter('selected-road',['==',['get','id'],'']);if(map.current)showNetwork(map.current,n);worker.current?.postMessage({type:'network',network:n});}
  useEffect(()=>{if(!host.current)return;let m:GLMap;try{m=makeMap(host.current);}catch{setStatus('WebGL unavailable.');return;}map.current=m;const w=new Worker(new URL('./geo/worker.ts',import.meta.url),{type:'module'});worker.current=w;w.onmessage=(e:MessageEvent<Frame>)=>{setFrame(e.data);showTraffic(m,e.data,heatRef.current);};w.onerror=()=>setStatus('Simulation worker error.');
@@ -38,6 +38,9 @@ function App(){
  const junctions=useMemo(()=>network?junctionIndex(network):new Map<string,import('./geo/network').Junction>(),[network]);
  const junction=junctions.get(junctionId);
  const approach=junction?.approaches.find(a=>a.id===approachId);
+ const selectedLane=approach?.lanes[Math.min(laneIndex,Math.max(0,approach.lanes.length-1))];
+ const laneNumber=Math.min(laneIndex,Math.max(0,(approach?.lanes.length??1)-1));
+ useEffect(()=>{setLaneIndex(0);},[approachId]);
  useEffect(()=>{if(map.current&&ready)showApproaches(map.current,network,junction,approachId);},[network,junction,approachId,ready]);
  function updateJunction(change:(c:JunctionConfig)=>JunctionConfig){
   const n=world.current;if(!n||!junctionId)return;
@@ -45,12 +48,27 @@ function App(){
   const next={...config,[junctionId]:change(current)},updated={...n,junctions:next};
   clearExperiment();world.current=updated;setNetwork(updated);if(map.current)showJunctions(map.current,updated);worker.current?.postMessage({type:'controls',config:next});setStatus('Junction updated live. Save region to retain changes.');
  }
+ function editLane(roadId:string,reverse:boolean,index:number,patch:Partial<Lane>){
+  const n=world.current;if(!n)return;const road=n.roads.find(r=>r.id===roadId);if(!road)return;
+  const lanes=roadLanes(road,reverse);if(!lanes[index])return;lanes[index]={...lanes[index],...patch};
+  // Lane access follows the whole imported OSM way; turn arrows apply to the selected segment only.
+  const way=road.id.startsWith('osm:')?road.id.split(':').slice(0,2).join(':')+':':null;
+  const updated={...n,roads:n.roads.map(r=>{
+   if(r.id!==roadId&&(!way||!r.id.startsWith(way)||(!('access' in patch)&&!('schedule' in patch))))return r;
+   const data=roadLanes(r,reverse);if(!data[index])return r;
+   data[index]=r.id===roadId?lanes[index]:{...data[index],...('access' in patch?{access:patch.access!}:{}),...('schedule' in patch?{schedule:patch.schedule}:{})};
+   return {...r,...(reverse?{backwardLaneData:data}:{forwardLaneData:data})};
+  })};
+  clearExperiment();world.current=updated;setNetwork(updated);if(map.current)showNetwork(map.current,updated);worker.current?.postMessage({type:'network',network:updated});setStatus('Lane updated. Traffic restarted with the new lane layout.');
+ }
  function toggleNodes(){const v=!nodesVisible;setNodesVisible(v);if(map.current)setJunctions(map.current,v);if(!v){setJunctionId('');setApproachId('');map.current?.setFilter('junction-selected',['==',['get','id'],'']);}}
  const road=network?.roads.find(r=>r.id===selected);
  function edit(patch:Partial<NonNullable<typeof road>>){if(!network||!road)return;apply({...network,roads:network.roads.map(r=>r.id===road.id?{...r,...patch}:r)});setSelected(road.id);map.current?.setFilter('selected-road',['==',['get','id'],road.id]);setStatus('Road updated; traffic simulation restarted.');}
  function chooseTool(t:'select'|'draw'|'curve'){if(t!=='select'){setJunctionId('');setApproachId('');map.current?.setFilter('junction-selected',['==',['get','id'],'']);}mode.current=t;start.current=null;bend.current=null;setTool(t);setStatus(t==='select'?'Tap a road to edit.':t==='draw'?'Tap two existing road nodes.':'Tap start node, guide point, then end node.');}
  function changeRef(){if(map.current)setReference(map.current,!reference);setRef(!reference);}
  function changeHeat(){heatRef.current=!heat;setHeat(!heat);if(map.current)setCongestion(map.current,!heat);}
+ const laneLabels:Record<LaneAccess,string>={general:'General traffic',bus:'Bus only',busTaxi:'Bus and taxi',bicycle:'Bicycle only',closed:'Closed'};
+ const turnLabels:Record<Turn,string>={left:'↰ Left',straight:'↑ Straight',right:'↱ Right',uturn:'↶ U-turn'};
  const ruleLabels:Record<Rule,string>={auto:'None (uncontrolled)',yield:'Give way',priority:'Priority',stop:'Stop sign',signal:'Traffic lights',roundabout:'Roundabout yield'};
  function compare(){
   const before=baseline.current,after=world.current;
@@ -73,7 +91,7 @@ function App(){
  const changeHour=(v:number)=>{clearExperiment();setStartHour(v);worker.current?.postMessage({type:'hour',value:v});setStatus('Traffic restarted at selected time of day.');};
  return <main>
  <div className="map" ref={host}/>
- <header><div><div className="brand">FLOW<span>GRID</span></div><small>TRAFFIC SANDBOX · v0.8</small></div><div className="clock">{clock}<small>SIMULATION TIME</small></div></header>
+ <header><div><div className="brand">FLOW<span>GRID</span></div><small>TRAFFIC SANDBOX · v0.9</small></div><div className="clock">{clock}<small>SIMULATION TIME</small></div></header>
  <section className="metrics"><div><small>AVG SPEED</small><strong>{fmt(frame.metrics.avgSpeed,0)} <span>km/h</span></strong></div><div><small>STOPPED / ACTIVE</small><strong>{frame.metrics.stopped}/{frame.metrics.active}</strong></div><div><small>COMPLETED TRIPS</small><strong>{frame.completed}</strong></div></section>
  <div className="map-tools"><button disabled={!ready} onClick={changeRef}>{reference?'Hide labels':'Show labels'}</button><button disabled={!network} className={heat?'selected':''} onClick={changeHeat}>Traffic heat</button><button disabled={!network} className={nodesVisible?'selected':''} onClick={toggleNodes}>{nodesVisible?'Hide junctions':'Show junctions'}</button></div>
  <section className="dock">
@@ -117,12 +135,17 @@ function App(){
  <div className="buttons approach-choices">{junction.approaches.map(a=><button key={a.id} className={a.id===approachId?'selected':''} onClick={()=>setApproachId(a.id)}>{direction(a.bearing)} · {a.name}<small>{ruleLabels[ruleFor(network,junction,a)]}</small></button>)}</div>
  {approach&&<div className="approach-editor">
  <strong>{direction(approach.bearing)} · {approach.name}</strong>
+ <small>{approach.lanes.length} physical lanes · {approach.lanes.filter(l=>laneAccess(l,hour)==='general').length} general traffic lanes · numbered left to right facing travel direction</small>
+ <div className="buttons lane-choices">{approach.lanes.map((l,i)=><button key={i} className={i===laneNumber?'selected':''} onClick={()=>setLaneIndex(i)}>Lane {i+1}<small>{laneLabels[laneAccess(l,hour)]}</small></button>)}</div>
+ {selectedLane&&<div className="lane-editor"><strong>Lane {laneNumber+1}</strong><label>Lane access<select value={selectedLane.access} onChange={e=>editLane(approach.road,approach.reverse,laneNumber,{access:e.target.value as LaneAccess,schedule:e.target.value==='general'?undefined:selectedLane.schedule})}>{(Object.keys(laneLabels) as LaneAccess[]).map(k=><option key={k} value={k}>{laneLabels[k]}</option>)}</select></label>
+ {selectedLane.access!=='general'&&<><label>Daily timed restriction<input type="checkbox" checked={!!selectedLane.schedule} onChange={e=>editLane(approach.road,approach.reverse,laneNumber,{schedule:e.target.checked?{start:7,end:19}:undefined})}/></label>{selectedLane.schedule&&<div className="buttons">{(['start','end'] as const).map(k=><label key={k}>{k}<input type="time" value={String(Math.floor(selectedLane.schedule![k])).padStart(2,'0')+':'+String(Math.round(selectedLane.schedule![k]%1*60)).padStart(2,'0')} onChange={e=>{const [h,min]=e.target.value.split(':').map(Number);if(Number.isFinite(h)&&Number.isFinite(min))editLane(approach.road,approach.reverse,laneNumber,{schedule:{...selectedLane.schedule!,[k]:h+min/60}});}}/></label>)}</div>}</>}
+ <small>Permitted turns for this lane</small><div className="buttons"><button className={!selectedLane.turns?'selected':''} onClick={()=>editLane(approach.road,approach.reverse,laneNumber,{turns:undefined})}>Any turn</button>{availableTurns(network,junction,approach).map(t=><button key={t} className={selectedLane.turns?.includes(t)?'selected':''} onClick={()=>{const old=selectedLane.turns??[];editLane(approach.road,approach.reverse,laneNumber,{turns:old.includes(t)?old.filter(x=>x!==t):[...old,t]});}}>{turnLabels[t]}</button>)}</div></div>}
  <div className="buttons">{(Object.keys(ruleLabels) as Rule[]).map(r=><button key={r} className={ruleFor(network,junction,approach)===r?'selected':''} onClick={()=>updateJunction(c=>({...c,rules:{...c.rules,[approach.id]:r}}))}>{ruleLabels[r]}</button>)}</div>
  {ruleFor(network,junction,approach)==='signal'&&<>
- <small>Choose the phases in which each turn receives green. Unchecked in every phase means always red.</small>
- {availableTurns(network,junction,approach).map(turn=><div className="movement" key={turn}>
- <div><strong>{turn==='left'?'↰ Left':turn==='right'?'↱ Right':turn==='straight'?'↑ Straight':'↶ U-turn'}</strong><span className={signalGreen(network,junction,approach,frame.time,turn)?'signal-green':'signal-red'}>{signalGreen(network,junction,approach,frame.time,turn)?'GREEN':'RED'}</span></div>
- <div className="buttons">{Array.from({length:phaseCount(network,junction)},(_,p)=>{const checked=Boolean(movementMask(network,junction,approach,turn)&(1<<p));return <button key={p} aria-pressed={checked} className={checked?'selected':''} onClick={()=>{const mask=movementMask(network,junction,approach,turn)^(1<<p);updateJunction(c=>({...c,movements:{...c.movements,[approach.id]:{...c.movements?.[approach.id],[turn]:mask}}}));}}>{'ABCD'[p]}</button>;})}</div></div>)}
+ <small>Lane {laneNumber+1} signals: choose the phases in which each allowed turn receives green. Unchecked in every phase means always red.</small>
+ {availableTurns(network,junction,approach).filter(t=>!selectedLane?.turns||selectedLane.turns.includes(t)).map(turn=><div className="movement" key={turn}>
+ <div><strong>{turn==='left'?'↰ Left':turn==='right'?'↱ Right':turn==='straight'?'↑ Straight':'↶ U-turn'}</strong><span className={signalGreen(network,junction,approach,frame.time,turn,laneNumber)?'signal-green':'signal-red'}>{signalGreen(network,junction,approach,frame.time,turn,laneNumber)?'GREEN':'RED'}</span></div>
+ <div className="buttons">{Array.from({length:phaseCount(network,junction)},(_,p)=>{const checked=Boolean(movementMask(network,junction,approach,turn,laneNumber)&(1<<p));return <button key={p} aria-pressed={checked} className={checked?'selected':''} onClick={()=>{const mask=movementMask(network,junction,approach,turn,laneNumber)^(1<<p);updateJunction(c=>({...c,laneMovements:{...c.laneMovements,[approach.id]:{...c.laneMovements?.[approach.id],[laneNumber]:{...c.laneMovements?.[approach.id]?.[laneNumber],[turn]:mask}}}}));}}>{'ABCD'[p]}</button>;})}</div></div>)}
  </>}
  </div>}
  <div className="buttons"><button onClick={()=>updateJunction(c=>({...c,rules:Object.fromEntries(junction.approaches.map(a=>[a.id,'signal' as Rule]))}))}>Add lights to all roads</button><button onClick={()=>updateJunction(()=>({rules:{},green:25}))}>Remove all controls</button></div>
@@ -132,7 +155,7 @@ function App(){
  <small>4-second all-red interval between phases. Avoid assigning conflicting turns to the same phase; junction clearance is simplified.</small></div>}
  <button onClick={async()=>{try{if(world.current)await saveRegion(world.current);setStatus('Junction settings saved.');}catch{setStatus('Save failed.');}}}>Save changes</button>
  </div>}
- {road&&<div className="road-panel"><div className="buttons"><strong>{road.name}</strong><button onClick={()=>{setSelected('');map.current?.setFilter('selected-road',['==',['get','id'],'']);}}>Close</button></div><small>{road.kind} · {road.oneway?'One way':'Two way'} · {road.speed.toFixed(0)} km/h</small><div className="buttons"><button onClick={()=>edit({closed:!road.closed})}>{road.closed?'Reopen':'Close'} road</button><button onClick={()=>edit({oneway:!road.oneway,forwardLanes:undefined,backwardLanes:undefined})}>One-way toggle</button><button onClick={()=>edit({lanes:Math.max(road.oneway?1:2,road.lanes-1),forwardLanes:undefined,backwardLanes:undefined})}>− lane</button><span>{road.lanes}</span><button onClick={()=>edit({lanes:Math.min(12,road.lanes+1),forwardLanes:undefined,backwardLanes:undefined})}>+ lane</button><button onClick={()=>edit({speed:Math.max(10,road.speed-10)})}>− speed</button><button onClick={()=>edit({speed:Math.min(130,road.speed+10)})}>+ speed</button>{road.custom&&<button onClick={()=>apply({...network!,roads:network!.roads.filter(r=>r.id!==road.id)})}>Remove segment</button>}</div></div>}
+ {road&&<div className="road-panel"><div className="buttons"><strong>{road.name}</strong><button onClick={()=>{setSelected('');map.current?.setFilter('selected-road',['==',['get','id'],'']);}}>Close</button></div><small>{road.kind} · {road.oneway?'One way':'Two way'} · {road.speed.toFixed(0)} km/h</small>{([false,true] as const).filter(reverse=>!reverse||!road.oneway).map(reverse=><div key={String(reverse)} className="road-lanes"><small>{reverse?'Backward':'Forward'} · {roadLanes(road,reverse).filter(l=>laneAccess(l,hour)==='general').length} general / {roadLanes(road,reverse).length} physical</small>{roadLanes(road,reverse).map((l,i)=><label key={i}>Lane {i+1}<select value={l.access} onChange={e=>editLane(road.id,reverse,i,{access:e.target.value as LaneAccess,schedule:undefined})}>{(Object.keys(laneLabels) as LaneAccess[]).map(k=><option key={k} value={k}>{laneLabels[k]}</option>)}</select></label>)}</div>)}<div className="buttons"><button onClick={()=>edit({closed:!road.closed})}>{road.closed?'Reopen':'Close'} road</button><button onClick={()=>edit({oneway:!road.oneway,forwardLanes:undefined,backwardLanes:undefined,forwardLaneData:undefined,backwardLaneData:undefined})}>One-way toggle</button><button onClick={()=>edit({lanes:Math.max(road.oneway?1:2,road.lanes-1),forwardLanes:undefined,backwardLanes:undefined,forwardLaneData:undefined,backwardLaneData:undefined})}>− lane</button><span>{road.lanes}</span><button onClick={()=>edit({lanes:Math.min(12,road.lanes+1),forwardLanes:undefined,backwardLanes:undefined,forwardLaneData:undefined,backwardLaneData:undefined})}>+ lane</button><button onClick={()=>edit({speed:Math.max(10,road.speed-10)})}>− speed</button><button onClick={()=>edit({speed:Math.min(130,road.speed+10)})}>+ speed</button>{road.custom&&<button onClick={()=>apply({...network!,roads:network!.roads.filter(r=>r.id!==road.id)})}>Remove segment</button>}</div></div>}
  <small className="status" role="status">{status}</small>
  </section></main>;
 }

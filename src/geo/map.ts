@@ -42,6 +42,7 @@ export function setup(m:GLMap){
  m.addLayer({id:'selected-road',type:'line',source:'roads',filter:['==',['get','id'],''],paint:{'line-color':'#f7c759','line-width':4}});
  for(let i=0;i<paints.length;i++)registerVehicle(m,'car'+i,'vehicles/audi-a5-avant/'+paints[i]+'.png',false);
  registerVehicle(m,'truck','delivery_truck.svg',true);
+ const bus=document.createElement('canvas');bus.width=48;bus.height=96;const bg=bus.getContext('2d')!;bg.fillStyle='#e9d86a';bg.beginPath();bg.roundRect(13,6,22,84,5);bg.fill();bg.fillStyle='#284553';bg.fillRect(16,10,16,11);bg.fillRect(16,75,16,10);for(let y=25;y<72;y+=10){bg.fillRect(14,y,4,7);bg.fillRect(30,y,4,7);}bg.fillStyle='#f7f1dc';bg.fillRect(19,25,10,45);m.addImage('bus',bg.getImageData(0,0,48,96),{pixelRatio:2});
  m.addLayer({id:'cars',type:'symbol',source:'traffic',minzoom:11,layout:{'icon-image':['get','sprite'],'icon-rotate':['get','bearing'],'icon-rotation-alignment':'map','icon-pitch-alignment':'map','icon-allow-overlap':true,'icon-ignore-placement':true,'icon-size':['interpolate',['exponential',2],['zoom'],11,.2,16,.45,19,1,21,4]}});
  m.addLayer({id:'junction-nodes',type:'circle',source:'junctions',minzoom:13,paint:{'circle-radius':['interpolate',['linear'],['zoom'],13,2.5,16,5,19,8],'circle-color':['match',['get','kind'],'signal','#397bdc','stop','#d84d45','yield','#dba641','priority','#8d6ab8','roundabout','#399c83','#628176'],'circle-stroke-width':1.5,'circle-stroke-color':'#ffffff'}});
  m.addLayer({id:'junction-selected',type:'circle',source:'junctions',filter:['==',['get','id'],''],paint:{'circle-radius':11,'circle-color':'#3d7cdb','circle-opacity':.25,'circle-stroke-color':'#2661bc','circle-stroke-width':2}});
@@ -74,7 +75,7 @@ export function showNetwork(m:GLMap,n:Network|null){
 }
 let lastLoads=new Set<string>();
 export function showTraffic(m:GLMap,f:Frame,heat=false){
- const data:FeatureCollection<Point>={type:'FeatureCollection',features:f.cars.map(c=>({type:'Feature',geometry:{type:'Point',coordinates:c.position},properties:{id:c.id,speed:c.speed,bearing:c.bearing,sprite:c.kind==='truck'?'truck':'car'+c.color,scale:1/Math.max(.1,Math.cos(c.position[1]*Math.PI/180))}}))};(m.getSource('traffic') as GeoJSONSource|undefined)?.setData(data);
+ const data:FeatureCollection<Point>={type:'FeatureCollection',features:f.cars.map(c=>({type:'Feature',geometry:{type:'Point',coordinates:c.position},properties:{id:c.id,speed:c.speed,bearing:c.bearing,sprite:c.kind==='truck'?'truck':c.kind==='bus'?'bus':c.kind==='taxi'?'car4':'car'+c.color,scale:1/Math.max(.1,Math.cos(c.position[1]*Math.PI/180))}}))};(m.getSource('traffic') as GeoJSONSource|undefined)?.setData(data);
  if(!heat||!m.getSource('roads'))return;
  const loads=new Map<string,number>();for(const c of f.cars){const id=c.edge.slice(0,-2);loads.set(id,Math.max(loads.get(id)??0,c.speed<1?1:c.speed<4?.65:c.speed<9?.35:.12));}
  for(const id of lastLoads)if(!loads.has(id))m.removeFeatureState({source:'roads',id},'load');
