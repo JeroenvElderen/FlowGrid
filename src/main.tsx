@@ -43,7 +43,7 @@ function App(){
  function chooseTool(t:'select'|'draw'|'curve'){mode.current=t;start.current=null;bend.current=null;setTool(t);setStatus(t==='select'?'Tap a road to edit.':t==='draw'?'Tap two existing road nodes.':'Tap start node, guide point, then end node.');}
  function changeRef(){if(map.current)setReference(map.current,!reference);setRef(!reference);}
  function changeHeat(){heatRef.current=!heat;setHeat(!heat);if(map.current)setCongestion(map.current,!heat);}
- const ruleLabels:Record<Rule,string>={auto:'Default / auto',yield:'Give way',priority:'Priority',stop:'Stop sign',signal:'Traffic lights',roundabout:'Roundabout yield'};
+ const ruleLabels:Record<Rule,string>={auto:'None (uncontrolled)',yield:'Give way',priority:'Priority',stop:'Stop sign',signal:'Traffic lights',roundabout:'Roundabout yield'};
  function compare(){
   const before=baseline.current,after=world.current;
   if(!before||!after)return;
@@ -63,7 +63,7 @@ function App(){
  const clock=new Date(Date.UTC(2026,0,1,8,0,Math.floor(frame.time))).toISOString().slice(11,19);
  return <main>
  <div className="map" ref={host}/>
- <header><div><div className="brand">FLOW<span>GRID</span></div><small>TRAFFIC SANDBOX · v0.5</small></div><div className="clock">{clock}<small>SIMULATION TIME</small></div></header>
+ <header><div><div className="brand">FLOW<span>GRID</span></div><small>TRAFFIC SANDBOX · v0.6</small></div><div className="clock">{clock}<small>SIMULATION TIME</small></div></header>
  <section className="metrics"><div><small>AVG SPEED</small><strong>{fmt(frame.metrics.avgSpeed,0)} <span>km/h</span></strong></div><div><small>STOPPED / ACTIVE</small><strong>{frame.metrics.stopped}/{frame.metrics.active}</strong></div><div><small>COMPLETED TRIPS</small><strong>{frame.completed}</strong></div></section>
  <div className="map-tools"><button disabled={!ready} onClick={changeRef}>{reference?'Hide labels':'Show labels'}</button><button disabled={!network} className={heat?'selected':''} onClick={changeHeat}>Traffic heat</button><button disabled={!network} className={nodesVisible?'selected':''} onClick={toggleNodes}>{nodesVisible?'Hide junctions':'Show junctions'}</button></div>
  <section className="dock">
@@ -102,8 +102,8 @@ function App(){
  </div>}
  {junction&&network&&<div className="road-panel junction-panel">
  <div className="buttons"><strong>Junction · {junction.branches} branches</strong><button onClick={()=>{setJunctionId('');map.current?.setFilter('junction-selected',['==',['get','id'],'']);}}>Close</button></div>
- <small>Each row controls one incoming road independently.</small>
- <div className="buttons"><button onClick={()=>updateJunction(c=>({...c,rules:Object.fromEntries(junction.approaches.map(a=>[a.id,'signal' as Rule]))}))}>All traffic lights</button><button onClick={()=>updateJunction(c=>({...c,rules:Object.fromEntries(junction.approaches.map(a=>[a.id,'stop' as Rule]))}))}>All stop</button><button onClick={()=>updateJunction(()=>({rules:{},green:25}))}>Reset defaults</button></div>
+ <small>No signs or signals are installed by default. Choose a control for each incoming road, or select None to remove it.</small>
+ <div className="buttons"><button onClick={()=>updateJunction(c=>({...c,rules:Object.fromEntries(junction.approaches.map(a=>[a.id,'signal' as Rule]))}))}>Add traffic lights</button><button onClick={()=>updateJunction(c=>({...c,rules:Object.fromEntries(junction.approaches.map(a=>[a.id,'stop' as Rule]))}))}>Add all-way stop</button><button onClick={()=>updateJunction(()=>({rules:{},green:25}))}>Remove all controls</button></div>
  {junction.approaches.map(a=>{const r=ruleFor(network,junction,a);return <div className="approach" key={a.id}><div><strong>{direction(a.bearing)} · {a.name}</strong><small>{r==='signal'?(signalGreen(network,junction,a,frame.time)?'GREEN':'RED'):'Incoming approach'}</small></div><select aria-label={'Rule for '+a.name+' '+direction(a.bearing)} value={r} onChange={e=>{const value=e.target.value as Rule;updateJunction(c=>({...c,rules:{...c.rules,[a.id]:value}}));}}>{(Object.keys(ruleLabels) as Rule[]).map(k=><option key={k} value={k}>{ruleLabels[k]}</option>)}</select>{r==='signal'&&<select aria-label="Signal group" value={signalGroup(network,junction,a)} onChange={e=>{const group=Number(e.target.value);updateJunction(c=>({...c,groups:{...c.groups,[a.id]:group}}));}}><option value={0}>Phase A</option><option value={1}>Phase B</option></select>}</div>;})}
  {junction.approaches.some(a=>ruleFor(network,junction,a)==='signal')&&<label>Green per phase <strong>{network.junctions?.[junction.id]?.green??25}s</strong><input type="range" min="8" max="90" step="1" value={network.junctions?.[junction.id]?.green??25} onChange={e=>{const green=Number(e.target.value);updateJunction(c=>({...c,green}));}}/><small>4-second all-red clearance between phases.</small></label>}
  <button onClick={async()=>{try{if(world.current)await saveRegion(world.current);setStatus('Junction settings saved.');}catch{setStatus('Save failed.');}}}>Save changes</button>

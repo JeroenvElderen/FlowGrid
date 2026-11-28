@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 72 144" role="img" aria-label="Top-view car silhouette">
+ <defs><linearGradient id="body" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#f8ce00"/><stop offset="1" stop-color="#b79700"/></linearGradient></defs>
+ <path d="M13 25 Q15 7 28 5 H44 Q57 7 59 25 L63 44 V109 Q62 129 51 136 Q36 141 21 136 Q10 129 9 109 V44 Z" fill="url(#body)" stroke="#19212b" stroke-width="3" stroke-linejoin="round"/>
+ <path d="M18 38 Q20 20 29 17 H43 Q52 20 54 38 L51 53 H21 Z" fill="#1a2732" stroke="#19212b" stroke-width="2" stroke-linejoin="round"/>
+ <path d="M21 87 H51 L54 110 Q48 121 36 122 Q24 121 18 110 Z" fill="#1a2732" stroke="#19212b" stroke-width="2" stroke-linejoin="round"/>
+ <path d="M10 49 L3 52 V68 L10 69 M62 49 L69 52 V68 L62 69" fill="#19212b" stroke="#19212b" stroke-width="2" stroke-linejoin="round"/>
+ <path d="M16 26 L23 24 M49 24 L56 26" stroke="#f9fafb" stroke-width="4" stroke-linecap="round"/>
+ <path d="M17 126 L23 129 M49 129 L55 126" stroke="#c62828" stroke-width="3" stroke-linecap="round"/>
+</svg>

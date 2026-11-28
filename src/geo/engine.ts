@@ -21,7 +21,7 @@ export class GeoEngine{
    if(a.stopEdge!==e.id||this.time-(a.stopSince??this.time)<1)return false;
   }
   if(r==='yield'||r==='roundabout'||r==='stop'||r==='auto'){
-   const rank=(x:Approach)=>{const v=ruleFor(this.network,j,x);return v==='priority'?100:v==='signal'?(signalGreen(this.network,j,x,this.time)?100:-100):v==='auto'?20+x.rank:v==='yield'||v==='roundabout'?10+x.rank:x.rank;};
+   const rank=(x:Approach)=>{const v=ruleFor(this.network,j,x);return v==='priority'?100:v==='signal'?(signalGreen(this.network,j,x,this.time)?100:-100):v==='auto'?20:v==='yield'||v==='roundabout'?10:0;};
    const own=rank(p);if(j.approaches.some(x=>x.id!==p.id&&waiting.get(j.id)?.has(x.id)&&rank(x)>own))return false;
   }
   return true;

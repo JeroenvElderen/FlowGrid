@@ -78,10 +78,8 @@ export function junctionIndex(n:Network):Map<string,Junction>{
  for(const e of edges(n)){const r=roads.get(e.road)!,p=n.nodes[e.from],q=n.nodes[e.to],bearing=(Math.atan2((p[0]-q[0])*Math.cos(q[1]*Math.PI/180),p[1]-q[1])*180/Math.PI+360)%360;const list=incoming.get(e.to)??[];list.push({id:e.id,road:e.road,from:e.from,name:r.name,bearing,rank:rank(r.kind)});incoming.set(e.to,list);}
  const out=new Map<string,Junction>();for(const [id,near] of neighbors){const approaches=incoming.get(id)??[];if(approaches.length&&(near.size>=3||n.nodeControls?.[id]||n.junctions?.[id]))out.set(id,{id,point:n.nodes[id],approaches:approaches.sort((a,b)=>a.bearing-b.bearing),branches:near.size});}return out;
 }
-export function defaultRule(n:Network,j:Junction,a:Approach):Rule{
- const tagged=n.nodeControls?.[j.id];if(tagged)return tagged;
- const best=Math.max(...j.approaches.map(x=>x.rank));return a.rank<best?'yield':'auto';
-}
+// All imported approaches are uncontrolled until the player installs a control.
+export function defaultRule(_n:Network,_j:Junction,_a:Approach):Rule{return 'auto';}
 export function ruleFor(n:Network,j:Junction,a:Approach):Rule{return n.junctions?.[j.id]?.rules[a.id]??defaultRule(n,j,a);}
 export function signalGroup(n:Network,j:Junction,a:Approach):number{return n.junctions?.[j.id]?.groups?.[a.id]??Math.floor(((a.bearing+45)%180)/90);}
 export function signalGreen(n:Network,j:Junction,a:Approach,time:number){const green=Math.max(8,Math.min(90,n.junctions?.[j.id]?.green??25));const half=green+4;const t=time%(half*2);return signalGroup(n,j,a)===Math.floor(t/half)&&t%half<green;}
