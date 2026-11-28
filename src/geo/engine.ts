@@ -1,4 +1,6 @@
+import {makeDemand,demandFactor,hourAt,trip,type DemandModel} from './demand';
 import {edges,offsetPoint,junctionIndex,ruleFor,signalGreen,type JunctionConfig,type Junction,type Approach,type Network,type Edge,type Frame,type Car,type Metrics} from './network';
+type Pending={route:Edge[];kind:'car'|'truck';born:number;color:number};
 type Agent={id:number;route:Edge[];index:number;s:number;speed:number;lane:number;kind:'car'|'truck';color:number;stopEdge?:string;stopSince?:number;born:number};
 class Heap{a:{node:string;cost:number}[]=[];push(v:{node:string;cost:number}){let i=this.a.length;this.a.push(v);while(i){const p=(i-1)>>1;if(this.a[p].cost<=v.cost)break;this.a[i]=this.a[p];i=p;}this.a[i]=v;}pop(){const top=this.a[0],last=this.a.pop();if(this.a.length&&last){let i=0;while(i*2+1<this.a.length){let c=i*2+1;if(c+1<this.a.length&&this.a[c+1].cost<this.a[c].cost)c++;if(this.a[c].cost>=last.cost)break;this.a[i]=this.a[c];i=c;}this.a[i]=last;}return top;}}
 
@@ -6,10 +8,10 @@ const length=(a:Agent)=>a.kind==='truck'?10:4.5;
 const gap=(a:Agent)=>length(a)+2;
 const key=(e:Edge,lane:number)=>e.id+':'+lane;
 export class GeoEngine{
- time=0;completed=0;failed=0;demand=1;agents:Agent[]=[];nextId=1;spawn=0;adj=new Map<string,Edge[]>();origins:string[]=[];all:Edge[]=[];degree=new Map<string,number>();controls:Map<string,Junction>;requested=0;admitted=0;tripSeconds=0;stoppedSeconds=0;vehicleSeconds=0;speedSeconds=0;randomState:number;locks=new Map<string,{until:number;edge:string}>();
- constructor(public network:Network,seed=20261128,sourcePool?:string[]){this.randomState=seed>>>0;this.controls=junctionIndex(network);this.all=edges(network);for(const e of this.all){const a=this.adj.get(e.from)??[];a.push(e);this.adj.set(e.from,a);}for(const r of network.roads){if(r.closed)continue;for(const id of [r.from,r.to])this.degree.set(id,(this.degree.get(id)??0)+1);}this.origins=sourcePool??[...this.adj.keys()].sort();}
+ time=0;completed=0;failed=0;demand=1;agents:Agent[]=[];nextId=1;spawn=0;adj=new Map<string,Edge[]>();origins:string[]=[];all:Edge[]=[];degree=new Map<string,number>();controls:Map<string,Junction>;requested=0;admitted=0;tripSeconds=0;stoppedSeconds=0;vehicleSeconds=0;speedSeconds=0;randomState:number;model:DemandModel;startHour=7.5;pending:Pending[]=[];retry=0;locks=new Map<string,{until:number;edge:string}>();
+ constructor(public network:Network,seed=20261128,model?:DemandModel,startHour=7.5){this.randomState=seed>>>0;this.model=model??makeDemand(network);this.startHour=startHour;this.controls=junctionIndex(network);this.all=edges(network);for(const e of this.all){const a=this.adj.get(e.from)??[];a.push(e);this.adj.set(e.from,a);}for(const r of network.roads){if(r.closed)continue;for(const id of [r.from,r.to])this.degree.set(id,(this.degree.get(id)??0)+1);}this.origins=this.model.all.ids;}
  random(){this.randomState=(Math.imul(1664525,this.randomState)+1013904223)>>>0;return this.randomState/4294967296;}
- metrics():Metrics{return {time:this.time,requested:this.requested,admitted:this.admitted,completed:this.completed,failed:this.failed,active:this.agents.length,stopped:this.agents.filter(a=>a.speed<.5).length,avgTrip:this.completed?this.tripSeconds/this.completed:null,stoppedSeconds:this.stoppedSeconds,vehicleSeconds:this.vehicleSeconds,avgSpeed:this.vehicleSeconds?this.speedSeconds/this.vehicleSeconds*3.6:null};}
+ metrics():Metrics{return {time:this.time,requested:this.requested,admitted:this.admitted,completed:this.completed,failed:this.failed,pending:this.pending.length,active:this.agents.length,stopped:this.agents.filter(a=>a.speed<.5).length,avgTrip:this.completed?this.tripSeconds/this.completed:null,stoppedSeconds:this.stoppedSeconds,vehicleSeconds:this.vehicleSeconds,avgSpeed:this.vehicleSeconds?this.speedSeconds/this.vehicleSeconds*3.6:null};}
  updateControls(config:Record<string,JunctionConfig>){this.network={...this.network,junctions:config};this.controls=junctionIndex(this.network);}
  permitted(a:Agent,e:Edge,waiting:Map<string,Set<string>>,atStop:boolean){
   const j=this.controls.get(e.to);if(!j)return true;
@@ -35,20 +37,25 @@ export class GeoEngine{
  const remove=(a:Agent)=>{const l=occupied.get(key(a.route[a.index],a.lane));if(l){const i=l.indexOf(a);if(i>=0)l.splice(i,1);}};
  for(const a of this.agents)add(a);
  const free=(e:Edge,lane:number,min:number,skip?:Agent)=>!(occupied.get(key(e,lane))??[]).some(v=>v!==skip&&v.s<min);
- // Fixed arrival schedule and exactly three random draws per request.
- // Rejected trips still count, so low throughput cannot look like reduced congestion.
+ // Same seeded request stream for both experiments; entry congestion queues rather than deleting demand.
+ const hour=hourAt(this.startHour,this.time);
  if(this.spawn<=1e-8&&this.origins.length>1){
-  this.spawn+=Math.max(.18,.7/this.demand);
-  const from=this.origins[Math.floor(this.random()*this.origins.length)],to=this.origins[Math.floor(this.random()*this.origins.length)],kind=this.random()<.13?'truck':'car';
-  this.requested++;let added=false;
-  if(from!==to&&this.agents.length<1000){
-   const r=this.route(from,to);
-   if(r.length&&r.reduce((s,edge)=>s+edge.length,0)>=100){
-    const lane=Array.from({length:r[0].lanes},(_,j)=>j).find(j=>free(r[0],j,12));
-    if(lane!==undefined){const id=this.nextId++,agent:Agent={id,route:r,index:0,s:0,speed:0,lane,kind,color:this.requested%5,born:this.time};this.agents.push(agent);add(agent);this.admitted++;added=true;}
-   }
+  this.spawn+=Math.max(.12,.7/(this.demand*demandFactor(hour)));
+  const request=trip(this.model,hour,this.random(),this.random(),this.random(),this.random());
+  this.requested++;
+  const r=request.from!==request.to?this.route(request.from,request.to):[];
+  if(!r.length||r.reduce((s,edge)=>s+edge.length,0)<100||this.pending.length>=2000){this.failed++;}
+  else this.pending.push({route:r,kind:request.kind,born:this.time,color:this.requested%5});
+ }
+ this.retry-=dt;
+ if(this.retry<=0&&this.pending.length){this.retry=.5;const attempts=Math.min(60,this.pending.length);
+  for(let i=0;i<attempts&&this.agents.length<1000;i++){
+   const p=this.pending.shift()!,first=p.route[0];
+   const lane=Array.from({length:first.lanes},(_,j)=>j).find(j=>free(first,j,12));
+   if(lane===undefined){this.pending.push(p);continue;}
+   const id=this.nextId++,agent:Agent={id,route:p.route,index:0,s:0,speed:0,lane,kind:p.kind,color:p.color,born:p.born};
+   this.agents.push(agent);add(agent);this.admitted++;
   }
-  if(!added)this.failed++;
  }
  const ordered=[...occupied.values()].flatMap(l=>[...l].sort((a,b)=>b.s-a.s));
  const done=new Set<number>(), waiting=new Map<string,Set<string>>();
@@ -80,7 +87,17 @@ export class GeoEngine{
     }
    }
   }
-  const maxSpeed=Math.min(e.speed,a.kind==='truck'?23:36),target=Math.min(maxSpeed,Math.sqrt(2*3*room));
+  let turnLimit=Infinity;
+  // Slow for meaningful direction changes rather than every tiny geometry segment.
+  let ahead=e.length-a.s;
+  for(let i=a.index;i<Math.min(a.route.length-1,a.index+30)&&ahead<55;i++){
+   const cur=a.route[i],next=a.route[i+1],p=this.network.nodes[cur.from],q=this.network.nodes[cur.to],r=this.network.nodes[next.to];
+   const cos=Math.cos(q[1]*Math.PI/180),x=(q[0]-p[0])*cos,y=q[1]-p[1],u=(r[0]-q[0])*cos,v=r[1]-q[1];
+   const angle=Math.abs(Math.atan2(x*v-y*u,x*u+y*v));
+   if(angle>.65){const speed=angle>2.4?3:angle>1.1?5.5:8.5;turnLimit=Math.min(turnLimit,Math.sqrt(speed*speed+5*Math.max(0,ahead)));break;}
+   ahead+=next.length;
+  }
+  const maxSpeed=Math.min(e.speed,a.kind==='truck'?23:36,turnLimit),target=Math.min(maxSpeed,Math.sqrt(2*3*room));
   a.speed=Math.max(0,Math.min(target,a.speed+(a.kind==='truck'?1.2:2.3)*dt));
   let move=Math.min(room,a.speed*dt);let transitions=0;
   while(move>0&&transitions++<64){
@@ -94,6 +111,7 @@ export class GeoEngine{
    remove(a);move-=rest;a.index++;a.lane=lane;a.s=0;add(a);
   }
  }
+ this.vehicleSeconds+=this.pending.length*dt;this.stoppedSeconds+=this.pending.length*dt;
  for(const a of this.agents){this.vehicleSeconds+=dt;this.speedSeconds+=a.speed*dt;if(a.speed<.5)this.stoppedSeconds+=dt;}
  this.agents=this.agents.filter(a=>!done.has(a.id));
  }
