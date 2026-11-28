@@ -1,27 +1,66 @@
-import {edges,type Network,type Edge,type Frame,type Coord} from './network';
-type Agent={id:number;route:Edge[];index:number;s:number;speed:number};
+import {edges,offsetPoint,type Network,type Edge,type Frame,type Car} from './network';
+type Agent={id:number;route:Edge[];index:number;s:number;speed:number;lane:number;kind:'car'|'truck';color:number};
 class Heap{a:{node:string;cost:number}[]=[];push(v:{node:string;cost:number}){let i=this.a.length;this.a.push(v);while(i){const p=(i-1)>>1;if(this.a[p].cost<=v.cost)break;this.a[i]=this.a[p];i=p;}this.a[i]=v;}pop(){const top=this.a[0],last=this.a.pop();if(this.a.length&&last){let i=0;while(i*2+1<this.a.length){let c=i*2+1;if(c+1<this.a.length&&this.a[c+1].cost<this.a[c].cost)c++;if(this.a[c].cost>=last.cost)break;this.a[i]=this.a[c];i=c;}this.a[i]=last;}return top;}}
-export class GeoEngine{
- time=0;completed=0;failed=0;demand=1;agents:Agent[]=[];nextId=1;spawn=0;adj=new Map<string,Edge[]>();origins:string[]=[];all:Edge[]=[];
- constructor(public network:Network){this.all=edges(network);for(const e of this.all){const a=this.adj.get(e.from)??[];a.push(e);this.adj.set(e.from,a);}this.origins=[...this.adj.keys()];}
- route(from:string,to:string){const heap=new Heap(),cost=new Map<string,number>([[from,0]]),prev=new Map<string,Edge>();heap.push({node:from,cost:0});let visited=0;while(heap.a.length&&visited++<30000){const v=heap.pop();if(v.cost!==cost.get(v.node))continue;if(v.node===to){const out:Edge[]=[];let at=to;while(at!==from){const e=prev.get(at);if(!e)return [];out.push(e);at=e.from;}return out.reverse();}for(const e of this.adj.get(v.node)??[]){const c=v.cost+e.length/e.speed;if(c<(cost.get(e.to)??Infinity)){cost.set(e.to,c);prev.set(e.to,e);heap.push({node:e.to,cost:c});}}}return [];}
- step(dt:number){this.time+=dt;this.spawn-=dt;
- const occupied=new Map<string,Agent[]>();for(const a of this.agents){const k=a.route[a.index].id;const list=occupied.get(k)??[];list.push(a);occupied.set(k,list);}
- if(this.spawn<=0&&this.agents.length<350&&this.origins.length>1){this.spawn=2/this.demand;let added=false;for(let i=0;i<3&&!added;i++){const from=this.origins[Math.floor(Math.random()*this.origins.length)],to=this.origins[Math.floor(Math.random()*this.origins.length)];if(from===to)continue;const r=this.route(from,to);if(!r.length||r.reduce((s,e)=>s+e.length,0)<100)continue;if((occupied.get(r[0].id)??[]).some(a=>a.s<8))continue;const a={id:this.nextId++,route:r,index:0,s:0,speed:0};this.agents.push(a);const list=occupied.get(r[0].id)??[];list.push(a);occupied.set(r[0].id,list);added=true;}if(!added)this.failed++;}
- const done=new Set<number>();
- // Snapshot traversal groups so a car entering another edge cannot be stepped twice.
- const groups=[...occupied.values()].map(list=>[...list].sort((a,b)=>b.s-a.s));
- const nearEntry=(edge:Edge,agent:Agent)=>(occupied.get(edge.id)??[]).some(v=>v!==agent&&!done.has(v.id)&&v.route[v.index].id===edge.id&&v.s<7);
- for(const list of groups){for(let i=0;i<list.length;i++){
-  const a=list[i],e=a.route[a.index],lead=list[i-1];
-  const gap=lead&&!done.has(lead.id)&&lead.route[lead.index].id===e.id?Math.max(0,lead.s-a.s-7):Infinity;
-  const next=a.route[a.index+1];const blocked=next&&nearEntry(next,a);
-  const room=Math.min(gap,blocked?Math.max(0,e.length-a.s-1):Infinity);
-  const target=Math.min(e.speed,Math.sqrt(2*3*room));a.speed=Math.min(target,a.speed+2*dt);a.s+=Math.min(room,a.speed*dt);
-  if(a.s>=e.length){if(!next){done.add(a.id);this.completed++;}else if(nearEntry(next,a)){a.s=e.length;a.speed=0;}else{a.index++;a.s=0;const nextList=occupied.get(next.id)??[];if(!occupied.has(next.id))occupied.set(next.id,nextList);nextList.push(a);}}
- }}
 
+const length=(a:Agent)=>a.kind==='truck'?10:4.5;
+const gap=(a:Agent)=>length(a)+2;
+const key=(e:Edge,lane:number)=>e.id+':'+lane;
+export class GeoEngine{
+ time=0;completed=0;failed=0;demand=1;agents:Agent[]=[];nextId=1;spawn=0;adj=new Map<string,Edge[]>();origins:string[]=[];all:Edge[]=[];degree=new Map<string,number>();
+ constructor(public network:Network){this.all=edges(network);for(const e of this.all){const a=this.adj.get(e.from)??[];a.push(e);this.adj.set(e.from,a);}for(const r of network.roads){if(r.closed)continue;for(const id of [r.from,r.to])this.degree.set(id,(this.degree.get(id)??0)+1);}this.origins=[...this.adj.keys()];}
+  route(from:string,to:string){const heap=new Heap(),cost=new Map<string,number>([[from,0]]),prev=new Map<string,Edge>();heap.push({node:from,cost:0});let visited=0;while(heap.a.length&&visited++<30000){const v=heap.pop();if(v.cost!==cost.get(v.node))continue;if(v.node===to){const out:Edge[]=[];let at=to;while(at!==from){const e=prev.get(at);if(!e)return [];out.push(e);at=e.from;}return out.reverse();}for(const e of this.adj.get(v.node)??[]){const c=v.cost+e.length/e.speed;if(c<(cost.get(e.to)??Infinity)){cost.set(e.to,c);prev.set(e.to,e);heap.push({node:e.to,cost:c});}}}return [];}
+
+ step(dt:number){
+ this.time+=dt;this.spawn-=dt;
+ const occupied=new Map<string,Agent[]>();
+ const add=(a:Agent)=>{const k=key(a.route[a.index],a.lane),l=occupied.get(k)??[];l.push(a);occupied.set(k,l);};
+ const remove=(a:Agent)=>{const l=occupied.get(key(a.route[a.index],a.lane));if(l){const i=l.indexOf(a);if(i>=0)l.splice(i,1);}};
+ for(const a of this.agents)add(a);
+ const free=(e:Edge,lane:number,min:number,skip?:Agent)=>!(occupied.get(key(e,lane))??[]).some(v=>v!==skip&&v.s<min);
+ if(this.spawn<=0&&this.agents.length<1000&&this.origins.length>1){
+  this.spawn=Math.max(.18,.7/this.demand);let added=false;
+  for(let i=0;i<3&&!added;i++){const from=this.origins[Math.floor(Math.random()*this.origins.length)],to=this.origins[Math.floor(Math.random()*this.origins.length)];if(from===to)continue;const r=this.route(from,to);if(!r.length||r.reduce((s,e)=>s+e.length,0)<100)continue;
+   const lane=Array.from({length:r[0].lanes},(_,j)=>j).find(j=>free(r[0],j,12));if(lane===undefined)continue;
+   const id=this.nextId++,a:Agent={id,route:r,index:0,s:0,speed:0,lane,kind:Math.random()<.13?'truck':'car',color:id%5};this.agents.push(a);add(a);added=true;
+  }if(!added)this.failed++;
+ }
+ const ordered=[...occupied.values()].flatMap(l=>[...l].sort((a,b)=>b.s-a.s));
+ const done=new Set<number>(), junctions=new Map<string,string>();
+ const available=(a:Agent,e:Edge,lane:number)=>{let room=Infinity;for(const v of occupied.get(key(e,lane))??[]){if(v!==a&&v.s>=a.s)room=Math.min(room,Math.max(0,v.s-a.s-gap(v)));}return room;};
+ for(const a of ordered){
+  let e=a.route[a.index],room=available(a,e,a.lane);
+  // Conservative lane changes: only if adjacent lane has enough space both ahead and behind.
+  if(room<12&&e.lanes>1&&e.length-a.s>8){
+   for(const l of [a.lane-1,a.lane+1]){if(l<0||l>=e.lanes)continue;const list=occupied.get(key(e,l))??[];if(list.some(v=>Math.abs(v.s-a.s)<Math.max(gap(v),gap(a))+4))continue;const better=available(a,e,l);if(better>room+6){remove(a);a.lane=l;add(a);room=better;break;}}
+  }
+  // Look ahead over short OSM geometry edges to anticipate queues.
+  let look=e.length-a.s;
+  for(let i=a.index+1;i<a.route.length&&look<Math.max(45,a.speed*a.speed/6+15)&&i<a.index+45;i++){
+   const next=a.route[i],l=Math.min(a.lane,next.lanes-1);
+   for(const v of occupied.get(key(next,l))??[]){if(v!==a)room=Math.min(room,Math.max(0,look+v.s-gap(v)));}
+   look+=next.length;
+  }
+  const maxSpeed=Math.min(e.speed,a.kind==='truck'?23:36),target=Math.min(maxSpeed,Math.sqrt(2*3*room));
+  a.speed=Math.max(0,Math.min(target,a.speed+(a.kind==='truck'?1.2:2.3)*dt));
+  let move=Math.min(room,a.speed*dt);let transitions=0;
+  while(move>0&&transitions++<64){
+   e=a.route[a.index];const rest=Math.max(0,e.length-a.s);
+   if(move<rest){a.s+=move;break;}
+   const next=a.route[a.index+1];if(!next){remove(a);done.add(a.id);this.completed++;break;}
+   const lane=Math.min(a.lane,next.lanes-1);
+   const controlled=(this.degree.get(e.to)??0)>2, reservation=junctions.get(e.to);
+   if(!free(next,lane,gap(a),a)||(controlled&&reservation!==undefined&&reservation!==e.id)){a.s=Math.max(a.s,e.length-.05);a.speed=0;break;}
+   if(controlled)junctions.set(e.to,e.id);
+   remove(a);move-=rest;a.index++;a.lane=lane;a.s=0;add(a);
+  }
+ }
  this.agents=this.agents.filter(a=>!done.has(a.id));
  }
- frame():Frame{return {time:this.time,completed:this.completed,failed:this.failed,cars:this.agents.map(a=>{const e=a.route[a.index],p=this.network.nodes[e.from],q=this.network.nodes[e.to],t=Math.min(1,a.s/e.length),lat=(p[1]+q[1])/2*Math.PI/180;const dx=(q[0]-p[0])*Math.cos(lat),dy=q[1]-p[1],len=Math.hypot(dx,dy)||1,k=(this.network.side==='left'?1:-1)*.000018;const position:Coord=[p[0]+(q[0]-p[0])*t-dy/len*k/Math.max(.1,Math.cos(lat)),p[1]+(q[1]-p[1])*t+dx/len*k];return {id:a.id,edge:e.id,position,speed:a.speed};})};}
+ frame():Frame{return {time:this.time,completed:this.completed,failed:this.failed,cars:this.agents.map((a):Car=>{
+ const e=a.route[a.index],p=this.network.nodes[e.from],q=this.network.nodes[e.to],t=Math.min(1,a.s/e.length);
+ const meters=(this.network.side==='left'?1:-1)*(a.lane+.5)*3.2;
+ const position=offsetPoint(p,q,t,meters);
+ const bearing=Math.atan2((q[0]-p[0])*Math.cos((p[1]+q[1])/2*Math.PI/180),q[1]-p[1])*180/Math.PI;
+ return {id:a.id,edge:e.id,position,speed:a.speed,bearing,kind:a.kind,color:a.color,lane:a.lane};
+ })};}
 }

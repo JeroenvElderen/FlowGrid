@@ -2,13 +2,12 @@
 
 A detailed top-down 2D traffic engineering and regional transport authority simulator.
 
-## v0.2.1 — real-world prototype
+## v0.3 — lane and graphics prototype
 
-Deployment refresh: version bump only; simulation functionality is unchanged.
 Node.js 22+ recommended. Run npm install, then npm run dev. Production: npm run build (dist).
-Open the map, navigate to an area, and press Import map centre. Bray, Ireland is the default camera position. A small region is imported from the public Overpass API on demand. Select a road segment to change its speed, directionality or closure; Draw connector connects two existing nearby graph nodes. Save region stores the graph and modifications in IndexedDB, not the traffic state. Network edits reset traffic. All modifications are local to the game; no writes are sent to OSM.
+Open World, navigate and import a region. Select a 1.8 or 3.6 km approximate square; Expand here merges imported nodes, roads and land polygons with existing edits (30,000 road segment cap). Public Overpass may reject large or frequent imports. Switch Map view / Game view for reference or custom layers. Game view renders imported closed-way buildings, green areas and inland water; coastlines, relation polygons, terrain and unimported geography are not yet represented. Save/load persists the graph, not traffic agents.
 
-MapLibre renders the map, graph and vehicle dots; original PixiJS demonstration code remains in src but is not used by the current entry point. The worker computes shortest travel-time routes, simplified car following and synthetic trips. Lane counts are imported metadata, not yet individual lanes. Turn restrictions, signal control, grade-aware new construction, collision modelling and precise lane geometry are not implemented. The basemap is a reference raster, so original roads remain visible beneath the overlay even when closed. No live traffic or nationwide downloads.
+Traffic runs on a directional lane graph with lane occupancy, basic following, adjacent lane changes, simplified junction admission, synthetic trips and up to 1,000 vehicles. Real turn restrictions, signal phases, priority rules, full conflict geometry and roundabout-specific behaviour are not implemented. Road widths and lane positions are approximate; shared-node intersections are connected, but new crossings are not automatically split. Straight and quadratic curved connectors snap to existing road nodes. Road and lane edits restart traffic. Heat overlay is based on current vehicle speed, not measured density or real-world traffic. Old v0.2 saved regions can load but need reimport/expansion to acquire land layers. All edits remain local.
 
 Map data © OpenStreetMap contributors, https://www.openstreetmap.org/copyright (ODbL). Public map tiles and Overpass are development dependencies with usage limits, not guaranteed services. Do not bulk download or prefetch tiles. Production and large regional maps need a suitable tile provider and prepared OSM extracts.
 
