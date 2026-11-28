@@ -2,7 +2,9 @@
 
 A detailed top-down 2D traffic engineering and regional transport authority simulator.
 
-## v0.3 — lane and graphics prototype
+## v0.3.1 — lane and graphics prototype
+
+Hotfix: correct lane-marking opacity syntax and apply traffic heat visibility to the intended layer.
 
 Node.js 22+ recommended. Run npm install, then npm run dev. Production: npm run build (dist).
 Open World, navigate and import a region. Select a 1.8 or 3.6 km approximate square; Expand here merges imported nodes, roads and land polygons with existing edits (30,000 road segment cap). Public Overpass may reject large or frequent imports. Switch Map view / Game view for reference or custom layers. Game view renders imported closed-way buildings, green areas and inland water; coastlines, relation polygons, terrain and unimported geography are not yet represented. Save/load persists the graph, not traffic agents.

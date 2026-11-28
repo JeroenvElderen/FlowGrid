@@ -34,7 +34,7 @@ function App(){
  const clock=new Date(Date.UTC(2026,0,1,8,0,Math.floor(frame.time))).toISOString().slice(11,19);
  return <main>
  <div className="map" ref={host}/>
- <header><div><div className="brand">FLOW<span>GRID</span></div><small>REAL WORLD · v0.3</small></div><div className="clock">{clock}<small>SIMULATION TIME</small></div></header>
+ <header><div><div className="brand">FLOW<span>GRID</span></div><small>REAL WORLD · v0.3.1</small></div><div className="clock">{clock}<small>SIMULATION TIME</small></div></header>
  <section className="metrics"><div><small>ROAD SEGMENTS</small><strong>{network?.roads.length??0}</strong></div><div><small>VEHICLES</small><strong>{frame.cars.length}</strong></div><div><small>TRIPS</small><strong>{frame.completed}</strong></div></section>
  <div className="map-tools"><button disabled={!ready} onClick={changeRef}>{reference?'Game view':'Map view'}</button><button disabled={!network} className={heat?'selected':''} onClick={changeHeat}>Traffic heat</button></div>
  <section className="dock">
