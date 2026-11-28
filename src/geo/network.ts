@@ -2,7 +2,9 @@ export type Coord=[number,number];
 export type Road={id:string;from:string;to:string;kind:string;name:string;oneway:boolean;lanes:number;speed:number;closed:boolean;custom?:boolean;forwardLanes?:number;backwardLanes?:number};
 export type Land={kind:'building'|'water'|'green';ring:Coord[]};
 export type Rule='auto'|'yield'|'priority'|'stop'|'signal'|'roundabout';
-export type JunctionConfig={rules:Record<string,Rule>;green:number;groups?:Record<string,number>};
+export type Turn='left'|'straight'|'right'|'uturn';
+export const TURNS:Turn[]=['left','straight','right','uturn'];
+export type JunctionConfig={rules:Record<string,Rule>;green:number;groups?:Record<string,number>;phaseCount?:number;phaseSeconds?:number[];movements?:Record<string,Partial<Record<Turn,number>>>};
 export type PlaceKind='home'|'work'|'shop'|'school'|'gateway';
 export type Place={id:string;point:Coord;kind:PlaceKind;weight:number};
 export type Network={version:1;center:Coord;nodes:Record<string,Coord>;roads:Road[];side:'left'|'right';land?:Land[];junctions?:Record<string,JunctionConfig>;nodeControls?:Record<string,Rule>;places?:Place[]};
@@ -76,17 +78,43 @@ export function offsetPoint(p:Coord,q:Coord,t:number,meters:number):Coord{
 }
 
 export type Approach={id:string;road:string;from:string;name:string;bearing:number;rank:number};
-export type Junction={id:string;point:Coord;approaches:Approach[];branches:number};
+export type Junction={id:string;point:Coord;approaches:Approach[];outgoing:Edge[];branches:number};
 const rank=(kind:string)=>kind.startsWith('motorway')?6:kind.startsWith('trunk')?5:kind.startsWith('primary')?4:kind.startsWith('secondary')?3:kind.startsWith('tertiary')?2:kind==='service'?0:1;
 export function junctionIndex(n:Network):Map<string,Junction>{
- const neighbors=new Map<string,Set<string>>(),incoming=new Map<string,Approach[]>(),roads=new Map(n.roads.map(r=>[r.id,r]));
+ const neighbors=new Map<string,Set<string>>(),incoming=new Map<string,Approach[]>(),outgoing=new Map<string,Edge[]>(),roads=new Map(n.roads.map(r=>[r.id,r]));
  for(const r of n.roads){if(r.closed||!n.nodes[r.from]||!n.nodes[r.to])continue;for(const [a,b] of [[r.from,r.to],[r.to,r.from]]){const s=neighbors.get(a)??new Set<string>();s.add(b);neighbors.set(a,s);}}
- for(const e of edges(n)){const r=roads.get(e.road)!,p=n.nodes[e.from],q=n.nodes[e.to],bearing=(Math.atan2((p[0]-q[0])*Math.cos(q[1]*Math.PI/180),p[1]-q[1])*180/Math.PI+360)%360;const list=incoming.get(e.to)??[];list.push({id:e.id,road:e.road,from:e.from,name:r.name,bearing,rank:rank(r.kind)});incoming.set(e.to,list);}
- const out=new Map<string,Junction>();for(const [id,near] of neighbors){const approaches=incoming.get(id)??[];if(approaches.length&&(near.size>=3||n.nodeControls?.[id]||n.junctions?.[id]))out.set(id,{id,point:n.nodes[id],approaches:approaches.sort((a,b)=>a.bearing-b.bearing),branches:near.size});}return out;
+ for(const e of edges(n)){const outs=outgoing.get(e.from)??[];outs.push(e);outgoing.set(e.from,outs);const r=roads.get(e.road)!,p=n.nodes[e.from],q=n.nodes[e.to],bearing=(Math.atan2((p[0]-q[0])*Math.cos(q[1]*Math.PI/180),p[1]-q[1])*180/Math.PI+360)%360;const list=incoming.get(e.to)??[];list.push({id:e.id,road:e.road,from:e.from,name:r.name,bearing,rank:rank(r.kind)});incoming.set(e.to,list);}
+ const out=new Map<string,Junction>();for(const [id,near] of neighbors){const approaches=incoming.get(id)??[];if(approaches.length&&(near.size>=3||n.nodeControls?.[id]||n.junctions?.[id]))out.set(id,{id,point:n.nodes[id],approaches:approaches.sort((a,b)=>a.bearing-b.bearing),outgoing:outgoing.get(id)??[],branches:near.size});}return out;
 }
 // All imported approaches are uncontrolled until the player installs a control.
 export function defaultRule(_n:Network,_j:Junction,_a:Approach):Rule{return 'auto';}
 export function ruleFor(n:Network,j:Junction,a:Approach):Rule{return n.junctions?.[j.id]?.rules[a.id]??defaultRule(n,j,a);}
 export function signalGroup(n:Network,j:Junction,a:Approach):number{return n.junctions?.[j.id]?.groups?.[a.id]??Math.floor(((a.bearing+45)%180)/90);}
-export function signalGreen(n:Network,j:Junction,a:Approach,time:number){const green=Math.max(8,Math.min(90,n.junctions?.[j.id]?.green??25));const half=green+4;const t=time%(half*2);return signalGroup(n,j,a)===Math.floor(t/half)&&t%half<green;}
+export function classifyTurn(n:Network,from:string,via:string,to:string):Turn{
+ if(from===to)return 'uturn';
+ const p=n.nodes[from],q=n.nodes[via],r=n.nodes[to];if(!p||!q||!r)return 'straight';
+ const cos=Math.max(.1,Math.cos(q[1]*Math.PI/180));
+ const x=(q[0]-p[0])*cos,y=q[1]-p[1],u=(r[0]-q[0])*cos,v=r[1]-q[1];
+ const angle=Math.atan2(x*v-y*u,x*u+y*v)*180/Math.PI;
+ if(Math.abs(angle)>=150)return 'uturn';
+ return Math.abs(angle)<=35?'straight':angle>0?'left':'right';
+}
+export function availableTurns(n:Network,j:Junction,a:Approach):Turn[]{
+ const turns=new Set(j.outgoing.filter(e=>e.to!==a.from).map(e=>classifyTurn(n,a.from,j.id,e.to)));
+ return TURNS.filter(t=>turns.has(t));
+}
+export function phaseCount(n:Network,j:Junction){return Math.max(2,Math.min(4,n.junctions?.[j.id]?.phaseCount??2));}
+export function phaseDuration(n:Network,j:Junction,phase:number){return Math.max(5,Math.min(120,n.junctions?.[j.id]?.phaseSeconds?.[phase]??n.junctions?.[j.id]?.green??25));}
+export function movementMask(n:Network,j:Junction,a:Approach,turn:Turn){
+ return (n.junctions?.[j.id]?.movements?.[a.id]?.[turn]??(1<<signalGroup(n,j,a)))&((1<<phaseCount(n,j))-1);
+}
+export function activePhase(n:Network,j:Junction,time:number):number{
+ const count=phaseCount(n,j),durations=Array.from({length:count},(_,i)=>phaseDuration(n,j,i)),cycle=durations.reduce((s,v)=>s+v+4,0);
+ let t=((time%cycle)+cycle)%cycle;
+ for(let i=0;i<count;i++){if(t<durations[i])return i;if(t<durations[i]+4)return -1;t-=durations[i]+4;}return -1;
+}
+export function signalGreen(n:Network,j:Junction,a:Approach,time:number,turn?:Turn){
+ const phase=activePhase(n,j,time);if(phase<0)return false;
+ return turn!==undefined?Boolean(movementMask(n,j,a,turn)&(1<<phase)):TURNS.some(t=>Boolean(movementMask(n,j,a,t)&(1<<phase)));
+}
 export function direction(b:number){return ['N','NE','E','SE','S','SW','W','NW'][Math.round(b/45)%8];}

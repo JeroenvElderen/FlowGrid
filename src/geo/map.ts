@@ -1,6 +1,6 @@
 import maplibregl,{type GeoJSONSource,type Map as GLMap} from 'maplibre-gl';
 import type {FeatureCollection,LineString,Point} from 'geojson';
-import {BRAY,junctionIndex,ruleFor,type Network,type Frame} from './network';
+import {BRAY,junctionIndex,ruleFor,distance,type Junction,type Coord,type Network,type Frame} from './network';
 const blank:FeatureCollection={type:'FeatureCollection',features:[]};
 const attrib='© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap contributors</a>';
 export function makeMap(host:HTMLDivElement){return new maplibregl.Map({container:host,center:BRAY,zoom:14.7,minZoom:3,maxZoom:21,maxPitch:0,attributionControl:{compact:false},style:'https://tiles.openfreemap.org/styles/liberty'});}
@@ -33,7 +33,7 @@ const nativeLabels=new Map<string,string>();
 export function setup(m:GLMap){
  for(const l of m.getStyle().layers??[]){if(l.type==='symbol')nativeLabels.set(l.id,m.getLayoutProperty(l.id,'visibility')==='none'?'none':'visible');}
  setReference(m,false);
- m.addSource('roads',{type:'geojson',data:blank,attribution:attrib});m.addSource('traffic',{type:'geojson',data:blank});m.addSource('junctions',{type:'geojson',data:blank});
+ m.addSource('roads',{type:'geojson',data:blank,attribution:attrib});m.addSource('traffic',{type:'geojson',data:blank});m.addSource('junctions',{type:'geojson',data:blank});m.addSource('approach-lines',{type:'geojson',data:blank});m.addSource('approach-pins',{type:'geojson',data:blank});
  // An invisible hit-test layer, not a second rendering of the road network.
  m.addLayer({id:'road-surface',type:'line',source:'roads',paint:{'line-width':14,'line-opacity':0}});
  m.addLayer({id:'custom-roads',type:'line',source:'roads',filter:['all',['==',['get','custom'],true],['==',['get','closed'],false]],layout:{'line-cap':'round','line-join':'round'},paint:{'line-color':'#a7a5a0','line-width':['interpolate',['exponential',2],['zoom'],12,1,16,2,19,12,21,48]}});
@@ -45,6 +45,18 @@ export function setup(m:GLMap){
  m.addLayer({id:'cars',type:'symbol',source:'traffic',minzoom:11,layout:{'icon-image':['get','sprite'],'icon-rotate':['get','bearing'],'icon-rotation-alignment':'map','icon-pitch-alignment':'map','icon-allow-overlap':true,'icon-ignore-placement':true,'icon-size':['interpolate',['exponential',2],['zoom'],11,.2,16,.45,19,1,21,4]}});
  m.addLayer({id:'junction-nodes',type:'circle',source:'junctions',minzoom:13,paint:{'circle-radius':['interpolate',['linear'],['zoom'],13,2.5,16,5,19,8],'circle-color':['match',['get','kind'],'signal','#397bdc','stop','#d84d45','yield','#dba641','priority','#8d6ab8','roundabout','#399c83','#628176'],'circle-stroke-width':1.5,'circle-stroke-color':'#ffffff'}});
  m.addLayer({id:'junction-selected',type:'circle',source:'junctions',filter:['==',['get','id'],''],paint:{'circle-radius':11,'circle-color':'#3d7cdb','circle-opacity':.25,'circle-stroke-color':'#2661bc','circle-stroke-width':2}});
+ m.addLayer({id:'approach-hit',type:'line',source:'approach-lines',paint:{'line-color':'#3586d9','line-width':22,'line-opacity':0}});
+ m.addLayer({id:'approach-highlight',type:'line',source:'approach-lines',paint:{'line-color':['case',['get','selected'],'#2470d0','#6b9dcf'],'line-width':['case',['get','selected'],6,3],'line-opacity':.85}});
+ const signs=[['auto','#64748b'],['yield','#d49b2d'],['priority','#a17cc8'],['stop','#cf423c'],['signal','#397bdc'],['roundabout','#399c83']];
+ for(const [kind,color] of signs){const c=document.createElement('canvas');c.width=64;c.height=64;const g=c.getContext('2d')!;g.translate(32,32);g.fillStyle=color;g.strokeStyle='white';g.lineWidth=4;g.beginPath();g.arc(0,0,29,0,Math.PI*2);g.fill();g.stroke();g.fillStyle='white';g.strokeStyle='white';g.lineWidth=4;
+ if(kind==='yield'){g.beginPath();g.moveTo(-14,-10);g.lineTo(14,-10);g.lineTo(0,15);g.closePath();g.stroke();}
+ else if(kind==='priority'){g.rotate(Math.PI/4);g.fillRect(-12,-12,24,24);}
+ else if(kind==='stop'){g.font='bold 15px sans-serif';g.textAlign='center';g.textBaseline='middle';g.fillText('STOP',0,1);}
+ else if(kind==='signal'){g.fillStyle='#26313b';g.fillRect(-10,-21,20,42);for(const [i,col] of ['#ff5b50','#ffd54f','#61db81'].entries()){g.beginPath();g.fillStyle=col;g.arc(0,-13+i*13,5,0,Math.PI*2);g.fill();}}
+ else{g.font='bold 30px sans-serif';g.textAlign='center';g.textBaseline='middle';g.fillText(kind==='roundabout'?'↻':'+',0,0);}
+ m.addImage('control-'+kind,g.getImageData(0,0,64,64),{pixelRatio:2});}
+ m.addLayer({id:'approach-pins',type:'symbol',source:'approach-pins',layout:{'icon-image':['concat','control-',['get','kind']],'icon-size':['case',['get','selected'],1,.85],'icon-allow-overlap':true,'icon-ignore-placement':true}});
+
 }
 export function setReference(m:GLMap,reference:boolean){for(const [id,visibility] of nativeLabels)if(m.getLayer(id))m.setLayoutProperty(id,'visibility',reference?visibility:'none');}
 export function setCongestion(m:GLMap,show:boolean){if(m.getLayer('congestion'))m.setLayoutProperty('congestion','visibility',show?'visible':'none');}
@@ -69,3 +81,18 @@ export function showTraffic(m:GLMap,f:Frame,heat=false){
  for(const [id,load] of loads)m.setFeatureState({source:'roads',id},{load});lastLoads=new Set(loads.keys());
 }
 
+
+export function showApproaches(m:GLMap,n:Network|null,j:Junction|undefined,selected:string){
+ const lines:FeatureCollection<LineString>={type:'FeatureCollection',features:[]},pins:FeatureCollection<Point>={type:'FeatureCollection',features:[]};
+ if(n&&j){
+ const adjacency=new Map<string,string[]>();
+ for(const r of n.roads){if(r.closed)continue;for(const [a,b] of [[r.from,r.to],[r.to,r.from]]){const list=adjacency.get(a)??[];if(!list.includes(b))list.push(b);adjacency.set(a,list);}}
+ for(const a of j.approaches){const path:Coord[]=[j.point];let prev=j.id,at=a.from,remaining=32;
+ for(let i=0;i<30&&remaining>0;i++){const p=n.nodes[prev],q=n.nodes[at];if(!p||!q)break;const d=distance(p,q);if(d>=remaining&&d>0){const t=remaining/d;path.push([p[0]+(q[0]-p[0])*t,p[1]+(q[1]-p[1])*t]);break;}
+ path.push(q);remaining-=d;const neighbors=adjacency.get(at)??[];if(neighbors.length!==2)break;const next=neighbors.find(x=>x!==prev);if(!next||next===j.id)break;prev=at;at=next;}
+ if(path.length<2)continue;const properties={id:a.id,junction:j.id,kind:ruleFor(n,j,a),selected:a.id===selected};
+ lines.features.push({type:'Feature',geometry:{type:'LineString',coordinates:path},properties});
+ pins.features.push({type:'Feature',geometry:{type:'Point',coordinates:path[path.length-1]},properties});
+ }}
+ (m.getSource('approach-lines') as GeoJSONSource|undefined)?.setData(lines);(m.getSource('approach-pins') as GeoJSONSource|undefined)?.setData(pins);
+}
