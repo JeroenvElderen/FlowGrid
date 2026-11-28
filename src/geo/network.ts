@@ -7,7 +7,7 @@ export type Land={kind:'building'|'water'|'green';ring:Coord[]};
 export type Rule='auto'|'yield'|'priority'|'stop'|'signal'|'roundabout';
 export type Turn='left'|'straight'|'right'|'uturn';
 export const TURNS:Turn[]=['left','straight','right','uturn'];
-export type JunctionConfig={rules:Record<string,Rule>;green:number;groups?:Record<string,number>;phaseCount?:number;phaseSeconds?:number[];movements?:Record<string,Partial<Record<Turn,number>>>;laneMovements?:Record<string,Record<number,Partial<Record<Turn,number>>>>};
+export type JunctionConfig={rules:Record<string,Rule>;green:number;groups?:Record<string,number>;manualPhase?:number;phaseCount?:number;phaseSeconds?:number[];movements?:Record<string,Partial<Record<Turn,number>>>;laneMovements?:Record<string,Record<number,Partial<Record<Turn,number>>>>};
 export type PlaceKind='home'|'work'|'shop'|'school'|'gateway';
 export type Place={id:string;point:Coord;kind:PlaceKind;weight:number};
 export type Network={version:1;center:Coord;nodes:Record<string,Coord>;roads:Road[];side:'left'|'right';land?:Land[];junctions?:Record<string,JunctionConfig>;nodeControls?:Record<string,Rule>;places?:Place[]};
@@ -143,6 +143,7 @@ export function movementMask(n:Network,j:Junction,a:Approach,turn:Turn,lane?:num
  return ((lane===undefined?undefined:n.junctions?.[j.id]?.laneMovements?.[a.id]?.[lane]?.[turn])??n.junctions?.[j.id]?.movements?.[a.id]?.[turn]??(1<<signalGroup(n,j,a)))&((1<<phaseCount(n,j))-1);
 }
 export function activePhase(n:Network,j:Junction,time:number):number{
+ const manual=n.junctions?.[j.id]?.manualPhase;if(manual!==undefined)return manual<phaseCount(n,j)?manual:-1;
  const count=phaseCount(n,j),durations=Array.from({length:count},(_,i)=>phaseDuration(n,j,i)),cycle=durations.reduce((s,v)=>s+v+4,0);
  let t=((time%cycle)+cycle)%cycle;
  for(let i=0;i<count;i++){if(t<durations[i])return i;if(t<durations[i]+4)return -1;t-=durations[i]+4;}return -1;
