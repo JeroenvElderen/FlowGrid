@@ -1,31 +1,16 @@
-# FlowGrid
+# FlowGrid — Traffic Sandbox
 
-A detailed top-down 2D traffic engineering and regional transport authority simulator.
+A real-world traffic experimentation game. The objective is to improve traffic flow, not manage a company, unlock research or earn money.
 
-## v0.4 — native vector map and junction control
+## Play
+Run npm install and npm run dev. npm run build outputs dist. Open Map, navigate to a location and import the region. The map is the native OpenFreeMap / OpenStreetMap vector style; existing roads are not painted over. Vehicles, selectable junction nodes, optional traffic heat, closed segments and custom connectors are overlays.
 
-Run npm install, npm run dev; npm run build outputs dist. MapLibre uses the OpenFreeMap Liberty vector style. Imported existing roads are invisible hit-test geometry; the native basemap is not repainted. Only connectors, closure annotations, selected segments, optional traffic heat, vehicles and junction nodes are overlaid. Labels can be toggled. Base vector roads cannot yet be physically removed or widened; edits affect simulation.
+Traffic starts immediately after import. Tap a junction to change each incoming approach (auto, give way, priority, stop, signals or simplified roundabout yield). Signal groups and green time are editable live. Tap a road to change its speed, direction, lane count or closure; use Roads to draw connectors. Topology edits restart live traffic. Native road geometry is not physically rebuilt or removed by edits. Save/load stores the network and its rules locally.
 
-Import a region, then tap a junction node. Nodes represent shared graph intersections (three or more branches) and imported OSM traffic control nodes. Some real junctions are modelled by multiple nodes. Configure each incoming approach with automatic, yield, priority, stop, signal or roundabout-yield rules. Signal groups A/B share configurable green duration and four seconds all-red. Rules affect running traffic without resetting agents and are included in region saves. Default controls use imported OSM node tags and approximate road hierarchy; imported signs may apply to multiple approaches. Stop, priority and roundabout behaviour are simplified; complete conflict geometry, true turn restrictions, lane connectors, pedestrian controls, and coordinated adaptive signals are future work. Existing saves load without reimport, but fresh imports add tagged controls.
+## Compare improvements
+The imported or loaded region becomes the baseline. Modify the network, open Compare, choose 5, 10 or 15 simulation minutes, and run. A separate worker runs both versions from empty conditions with identical fixed-seed origin/destination requests, vehicle types and demand. Compare completed trips, completion rate, rejected trips, unfinished trips, average completed journey time, average speed and total stopped time. A lower delay alone is not evidence of improvement if throughput drops. Set current as baseline to test another idea, or restore the baseline. Expanding a region sets a new baseline; comparison baselines/results are session-only. Changing roads, controls or demand invalidates old results.
 
-Map data © OpenStreetMap contributors (ODbL); vector tiles from OpenFreeMap. Public Overpass import is subject to limits. Traffic is synthetic, not live. Region expansion and saved edits are retained; network topology edits still restart traffic. No paid backend required.
+## Limitations
+This is a simplified traffic game, not calibrated professional traffic engineering software. Demand is synthetic and public map data may be incomplete. Existing road widths, intersection conflicts, lane changing and priority rules are approximate. Roundabout yield is a rule, not automatic physical conversion to a roundabout. Real turn restrictions, pedestrian simulation and fully editable native vector roads are not implemented. The engine supports up to 1,000 active vehicles and 30,000 imported road segments. Rejected trips include disconnected, too-short or blocked requests and capacity limits; they are not retried. Trip time averages exclude incomplete trips. Compare uses a fixed duration including warm-up and does not simulate real traffic counts.
 
-## Agreed design direction
-- Freeform roads, optional snapping, lane connections, grade separation and junction templates.
-- Handcrafted scenarios, procedural regions, real-world imports and custom maps.
-- Independently developing settlements and configurable starting conditions.
-- Government funding, contracts, maintenance, branching research and regional expansion.
-- Planning, surveys, land acquisition, contractors, construction logistics and inspections.
-- Road, rail, public transport, aviation, maritime, walking and cycling.
-- Adaptive microscopic, mesoscopic and macroscopic simulation with conserved demand.
-- Research-gated management automation with manual overrides.
-- Paused, aggregated offline and optional future server persistence.
-
-## Next milestones
-1. Real-world road topology and map editing (initial prototype in v0.2).
-2. Lane-level graph, routing restrictions, intersection and signal simulation.
-3. Freeform curved road construction, terrain, grade separation and editable map layers.
-4. Living region, economy, projects, research and automation.
-5. Multimodal transport, procedural worlds and large-region prepared data.
-
-Country-scale simulation remains a long-term goal. No paid backend required for the current prototype.
+Map data © OpenStreetMap contributors (ODbL), vector tiles by OpenFreeMap. Road import uses the public Overpass API and is subject to availability and limits. No paid backend required.

@@ -6,9 +6,12 @@ export type JunctionConfig={rules:Record<string,Rule>;green:number;groups?:Recor
 export type Network={version:1;center:Coord;nodes:Record<string,Coord>;roads:Road[];side:'left'|'right';land?:Land[];junctions?:Record<string,JunctionConfig>;nodeControls?:Record<string,Rule>};
 export type Edge={id:string;road:string;from:string;to:string;length:number;speed:number;lanes:number;reverse:boolean;oppositeLanes:number};
 export type Car={id:number;edge:string;position:Coord;speed:number;bearing:number;kind:'car'|'truck';color:number;lane:number};
-export type Frame={time:number;completed:number;cars:Car[];failed:number};
+export type Metrics={time:number;requested:number;admitted:number;completed:number;failed:number;active:number;stopped:number;avgTrip:number|null;stoppedSeconds:number;vehicleSeconds:number;avgSpeed:number|null};
+export type Frame={time:number;completed:number;cars:Car[];failed:number;metrics:Metrics};
+export type Comparison={before:Metrics;after:Metrics;duration:number;demand:number;seed:number};
+export const emptyMetrics:Metrics={time:0,requested:0,admitted:0,completed:0,failed:0,active:0,stopped:0,avgTrip:null,stoppedSeconds:0,vehicleSeconds:0,avgSpeed:null};
 export const BRAY:Coord=[-6.106,53.201];
-export const emptyFrame:Frame={time:0,completed:0,cars:[],failed:0};
+export const emptyFrame:Frame={time:0,completed:0,cars:[],failed:0,metrics:emptyMetrics};
 export function distance(a:Coord,b:Coord){const r=Math.PI/180;return 6371000*2*Math.asin(Math.min(1,Math.sqrt(Math.sin((b[1]-a[1])*r/2)**2+Math.cos(a[1]*r)*Math.cos(b[1]*r)*Math.sin((b[0]-a[0])*r/2)**2)));}
 export function laneCounts(r:Road):[number,number]{
  if(r.oneway)return [Math.max(1,r.lanes),0];
